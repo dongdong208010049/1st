@@ -673,6 +673,7 @@ def import_view():
                     report = importer.import_file(
                         conn, data, uploaded.filename,
                         commit=request.form.get("action") == "apply",
+                        default_category=(request.form.get("default_category") or "").strip() or None,
                     )
                     applied = request.form.get("action") == "apply"
                     if applied:
@@ -692,6 +693,8 @@ def import_view():
         applied=applied,
         mock_on=mock_enabled(),
         collectors=collector_status(),
+        categories=models.list_categories(conn),
+        default_category=(request.form.get("default_category") or "") if request.method == "POST" else "",
         format_biz_no=importer.format_biz_no,
         category_labels=models.category_labels(conn),
         partner_count=len(models.list_partners(conn)),

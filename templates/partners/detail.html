@@ -38,7 +38,9 @@
       {% endif %}
       <p class="tiny muted" style="margin:4px 0 0">
         지표 충족률 {{ '%.0f'|format(score.coverage * 100) }}%
-        {%- if score.grade_cap %} <span class="tag critical">자료 부족 → 등급 상한 {{ score.grade_cap }}</span>{% endif %}
+        {%- if score.partial_area %}
+          <span class="tag critical" data-tip="다른 영역이 채워지면 종합등급으로 바뀝니다">{{ score.partial_area }} 영역만 채워짐 → 상한 {{ score.grade_cap }}</span>
+        {%- elif score.grade_cap %} <span class="tag critical">자료 부족 → 등급 상한 {{ score.grade_cap }}</span>{% endif %}
         · 자료원 {{ score.sources|join(', ') if score.sources else '없음' }}
         · 최종 수집 {{ score.last_collected_at[:16] if score.last_collected_at else '없음' }}
       </p>

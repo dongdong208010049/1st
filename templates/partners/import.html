@@ -13,6 +13,12 @@
       </p>
       <form method="post" enctype="multipart/form-data" class="filters" style="margin-top:10px">
         <input type="file" name="file" accept=".csv,.xlsx,.xlsm" required>
+        <input type="text" name="default_category" value="{{ default_category }}"
+               list="category-presets" placeholder="업종 일괄 지정(선택)" style="width:150px"
+               data-tip="명단에 업종 열이 없을 때 전체에 적용할 분류입니다.&#10;열이 있으면 그 값이 우선합니다.">
+        <datalist id="category-presets">
+          {% for item in categories %}<option value="{{ item.label }}"></option>{% endfor %}
+        </datalist>
         <button type="submit" name="action" value="preview">미리보기</button>
       </form>
       {% if error %}<span class="alert" style="margin-top:10px">{{ error }}</span>{% endif %}
@@ -90,6 +96,7 @@
           </p>
           <div class="filters">
             <input type="file" name="file" accept=".csv,.xlsx,.xlsm" required>
+            <input type="hidden" name="default_category" value="{{ default_category }}">
             <button type="submit" name="action" value="apply">{{ report.valid|length }}곳 등록</button>
           </div>
         </form>

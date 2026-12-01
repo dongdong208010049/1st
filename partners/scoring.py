@@ -36,10 +36,15 @@ COVERAGE_CAPS = ((0.35, "C"), (0.55, "B"))
 # 등급 대신 '자료 부족'으로 두고, 폐업·부도 같은 확인된 사실만 그대로 띄운다.
 MIN_GRADE_COVERAGE = 0.2
 
-# 종합등급을 매기려면 서로 다른 영역이 최소 이만큼은 채워져야 한다.
-# 한 영역(예: 인원)만 보고 매긴 등급은 종합이 아니라 그 영역의 등급이다.
-# 제출자료 하나로 충족률 100%가 되어 전 협력사가 '경고'로 뜨던 일도 이 규칙이 막는다.
+# 종합등급이라 부르려면 서로 다른 영역이 최소 이만큼 필요하다.
+# 한 영역만 채워졌으면 등급은 내되 '그 영역 기준'임을 표시하고 상한을 건다
+# (한 면만 보고 A를 주지 않기 위해서다).
 MIN_SCORED_CATEGORIES = 2
+PARTIAL_GRADE_CAP = "B"
+
+# 지표가 이보다 적으면 등급 자체를 매기지 않는다. 한 지표로 매긴 등급은
+# 그 협력사의 상태가 아니라 그 지표의 값일 뿐이다.
+MIN_SCORED_METRICS = 2
 GRADE_CEILING = {"C": SIGNAL_WARN - 0.1, "B": 84.9}
 
 # 즉시위험 규칙: (지표코드, 비교, 기준값, 사유)
@@ -113,6 +118,7 @@ class PartnerScore:
     grade_cap: str | None = None
     unrated: bool = False
     scored_categories: tuple[str, ...] = ()
+    partial_area: str | None = None   # 이 영역만으로 매긴 등급이라는 뜻
     last_collected_at: str | None = None
     stale: bool = False
 
@@ -292,10 +298,9 @@ def score_partner(
     base = weighted_sum / weight_total if weight_total else None
     coverage = weight_total / scorable_weight if scorable_weight else 0.0
 
-    # 점수가 실제로 매겨진 영역 수. 충족률과는 다른 축이다.
-    scored_categories = {
-        metric.category for metric in metrics if metric.score is not None and metric.weight > 0
-    }
+    # 점수가 실제로 매겨진 지표와 영역. 충족률과는 다른 축이다.
+    scored_metrics = [m for m in metrics if m.score is not None and m.weight > 0]
+    scored_categories = {metric.category for metric in scored_metrics}
 
     penalties: list[str] = []
     last_collected_at = max(collected_stamps) if collected_stamps else None
@@ -321,7 +326,13 @@ def score_partner(
     unrated = (
         weight_total == 0
         or coverage < MIN_GRADE_COVERAGE
-        or len(scored_categories) < MIN_SCORED_CATEGORIES
+        or len(scored_metrics) < MIN_SCORED_METRICS
+    )
+    # 한 영역만 채워졌으면 그 영역 기준 등급으로 낸다.
+    partial_area = (
+        next(iter(scored_categories))
+        if not unrated and len(scored_categories) < MIN_SCORED_CATEGORIES
+        else None
     )
 
     # 자료가 적게 모인 협력사는 등급 상한을 적용한다.
@@ -331,11 +342,17 @@ def score_partner(
         if coverage < threshold:
             grade_cap = cap
             break
+    if partial_area and GRADE_CEILING.get(grade_cap, 101) > GRADE_CEILING[PARTIAL_GRADE_CAP]:
+        grade_cap = PARTIAL_GRADE_CAP
     if grade_cap and base is not None:
         ceiling = GRADE_CEILING[grade_cap]
         if base > ceiling:
             effective = ceiling
-            penalties.append(f"자료 충족률 {coverage * 100:.0f}% → 등급 상한 {grade_cap}")
+            reason = (
+                f"{partial_area} 영역만 채워짐" if partial_area
+                else f"자료 충족률 {coverage * 100:.0f}%"
+            )
+            penalties.append(f"{reason} → 등급 상한 {grade_cap}")
 
     critical_reasons = []
     for code, comparator, threshold, reason in CRITICAL_RULES:
@@ -367,11 +384,9 @@ def score_partner(
         )
 
     if unrated:
-        if len(scored_categories) < MIN_SCORED_CATEGORIES:
-            covered = ", ".join(sorted(scored_categories)) or "없음"
+        if len(scored_metrics) < MIN_SCORED_METRICS:
             penalties.append(
-                f"점수가 매겨진 영역이 {len(scored_categories)}개({covered})뿐입니다"
-                " — 종합등급을 매기지 않습니다"
+                f"점수가 매겨진 지표가 {len(scored_metrics)}개뿐입니다 — 등급을 매기지 않습니다"
             )
         else:
             penalties.append(
@@ -399,6 +414,7 @@ def score_partner(
         coverage=coverage,
         grade_cap=grade_cap,
         scored_categories=tuple(sorted(scored_categories)),
+        partial_area=partial_area,
         last_collected_at=last_collected_at,
         stale=overall_stale,
     )

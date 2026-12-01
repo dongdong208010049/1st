@@ -214,7 +214,7 @@
       {% set change = changed.get(row.partner.id) %}
       <tr class="{{ 'row-new' if change }}">
         <td class="nowrap">
-          <span class="cell" data-tip="{{ signal_labels[row.score.signal] }} · {{ row.score.grade }}등급 · {{ '%.1f'|format(row.score.score) if row.score.score is not none else '자료 부족' }}점{% if row.score.grade_cap %}&#10;자료 충족률 {{ '%.0f'|format(row.score.coverage * 100) }}% → 등급 상한 {{ row.score.grade_cap }}{% endif %}{% if row.score.penalties %}&#10;{{ row.score.penalties|join('&#10;') }}{% endif %}">
+          <span class="cell" data-tip="{{ signal_labels[row.score.signal] }} · {{ row.score.grade }}등급 · {{ '%.1f'|format(row.score.score) if row.score.score is not none else '자료 부족' }}점{% if row.score.partial_area %}&#10;{{ row.score.partial_area }} 영역만 채워진 상태의 등급입니다{% endif %}{% if row.score.grade_cap %}&#10;자료 충족률 {{ '%.0f'|format(row.score.coverage * 100) }}% → 등급 상한 {{ row.score.grade_cap }}{% endif %}{% if row.score.penalties %}&#10;{{ row.score.penalties|join('&#10;') }}{% endif %}">
             <span class="dot {{ row.score.signal }}"></span>
             <span class="grade g-{{ row.score.grade }}">{{ row.score.grade }}</span>
             <span class="tiny muted num">{{ '%.0f'|format(row.score.score) if row.score.score is not none else '—' }}</span>

@@ -12,6 +12,7 @@
 쓰는 법
   화면: /partners/import 에서 파일 업로드 → 미리보기 → 적용
   명령: python -m partners.importer 협력사명단.xlsx [--db instance/partners.db] [--apply]
+        명단에 업종 열이 없으면 --category 금형 처럼 전체에 적용할 분류를 줄 수 있다.
 """
 
 from __future__ import annotations
@@ -255,8 +256,21 @@ def _find_header_row(table: list[list[str]]) -> int:
 # --- 해석 --------------------------------------------------------------------
 
 
-def parse(table: list[list[str]], conn=None) -> ImportReport:
-    """표를 해석해 등록 가능한 행과 오류를 가려낸다(저장하지 않는다)."""
+def resolve_category(text_value: str) -> tuple[str, str]:
+    """업종 표기를 (코드, 표시명)으로. 모르는 이름이면 새 분류로 만든다."""
+    key = str(text_value or "").strip().lower().replace(" ", "")
+    if key in CATEGORY_ALIASES:
+        return CATEGORY_ALIASES[key]
+    label = str(text_value).strip()
+    return re.sub(r"[^0-9a-z가-힣]", "_", label.lower()), label
+
+
+def parse(table: list[list[str]], conn=None, default_category: str | None = None) -> ImportReport:
+    """표를 해석해 등록 가능한 행과 오류를 가려낸다(저장하지 않는다).
+
+    default_category는 명단에 업종 열이 없을 때 전체에 적용할 분류다.
+    열이 있으면 그 값이 우선한다.
+    """
     report = ImportReport()
     if not table:
         return report
@@ -301,12 +315,9 @@ def parse(table: list[list[str]], conn=None) -> ImportReport:
         if (row.tier or "").strip() in ("계열", "계열사"):
             row.relation = "affiliate"
 
-        category_text = (values.get("category") or "").strip()
+        category_text = (values.get("category") or "").strip() or (default_category or "")
         if category_text:
-            code, label = CATEGORY_ALIASES.get(
-                category_text.lower().replace(" ", ""),
-                (re.sub(r"[^0-9a-z가-힣]", "_", category_text.lower()), category_text),
-            )
+            code, label = resolve_category(category_text)
             row.category_code, row.category_label = code, label
             if conn is not None and code not in known:
                 report.new_categories[code] = label
@@ -391,8 +402,14 @@ def apply(conn, report: ImportReport) -> ImportReport:
     return report
 
 
-def import_file(conn, data: bytes, filename: str = "", commit: bool = False) -> ImportReport:
-    report = parse(read_table(data, filename), conn)
+def import_file(
+    conn,
+    data: bytes,
+    filename: str = "",
+    commit: bool = False,
+    default_category: str | None = None,
+) -> ImportReport:
+    report = parse(read_table(data, filename), conn, default_category=default_category)
     if commit:
         apply(conn, report)
     return report
@@ -410,13 +427,16 @@ def main(argv: list[str]) -> int:
     db_path = "instance/partners.db"
     if "--db" in argv:
         db_path = argv[argv.index("--db") + 1]
+    default_category = argv[argv.index("--category") + 1] if "--category" in argv else None
     commit = "--apply" in argv
 
     from .seed import ensure_defaults
 
     conn = models.connect(db_path)
     ensure_defaults(conn)
-    report = import_file(conn, source.read_bytes(), source.name, commit=commit)
+    report = import_file(
+        conn, source.read_bytes(), source.name, commit=commit, default_category=default_category
+    )
 
     print(f"읽은 행 {len(report.rows)}  ·  등록 가능 {len(report.valid)}  ·  오류 {len(report.errors)}")
     print(f"  신규 {len(report.inserts)}  ·  기존 갱신 {len(report.updates)}")

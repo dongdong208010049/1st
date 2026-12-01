@@ -310,28 +310,47 @@ def test_confirmed_two_apis_catch_the_dangerous_ones(conn):
         "avg_pay_change_6m", "pension_arrears", "pension_status",
     }
 
-    # 정상 — 등급은 보류되지만 경고는 아니다.
+    # 정상 — 인원 영역만 채워졌으므로 '인원 기준' 등급이 나오고 상한이 걸린다.
     healthy = score_partner(
-        defs, _values(biz_status=0, headcount_change_3m=2, turnover_3m=3),
+        defs,
+        _values(biz_status=0, headcount_change_3m=2, turnover_3m=3, avg_pay_change_6m=1),
         collectible=collectible,
     )
-    assert healthy.unrated
-    assert healthy.signal == "none"
+    assert not healthy.unrated
+    assert healthy.partial_area == "인원"
+    assert healthy.grade_cap == "B"          # 한 면만 보고 A를 주지 않는다
+    assert healthy.grade in ("B", "C", "D")
     assert not healthy.critical_reasons
 
-    # 폐업 — 등급 보류 상태라도 경고가 뜬다.
+    # 폐업 — 자료가 적어도 경고가 뜬다.
     closed = score_partner(
-        defs, _values(biz_status=2, headcount_change_3m=0), collectible=collectible
+        defs, _values(biz_status=2, headcount_change_3m=0, turnover_3m=3), collectible=collectible
     )
     assert closed.signal == "red"
     assert closed.grade == "E"
 
     # 인원 급감 — 같은 조건에서 잡힌다.
     shrinking = score_partner(
-        defs, _values(biz_status=0, headcount_change_3m=-35), collectible=collectible
+        defs, _values(biz_status=0, headcount_change_3m=-35, turnover_3m=30),
+        collectible=collectible,
     )
     assert shrinking.signal == "red"
     assert any("인원" in reason for reason in shrinking.critical_reasons)
+
+
+def test_single_area_grade_is_labelled_and_capped(conn):
+    """한 영역만 채워지면 등급은 내되 '그 영역 기준'임을 밝히고 상한을 건다."""
+    defs = models.list_metric_defs(conn)
+    collectible = {"headcount_change_3m", "turnover_3m", "avg_pay_change_6m", "pension_arrears"}
+    perfect = _values(
+        headcount_change_3m=5, turnover_3m=2, avg_pay_change_6m=3, pension_arrears=0
+    )
+    result = score_partner(defs, perfect, collectible=collectible)
+
+    assert result.score == pytest.approx(100.0)   # 그 영역 안에서는 만점
+    assert result.partial_area == "인원"
+    assert result.grade == "B"                    # 한 면만 봤으므로 A는 주지 않는다
+    assert any("인원 영역만" in penalty for penalty in result.penalties)
 
 
 def test_unverified_apis_need_explicit_endpoint(monkeypatch):
@@ -649,12 +668,12 @@ def test_thin_collector_coverage_holds_grade(conn):
     defs = models.list_metric_defs(conn)
     values = _values(doc_freshness=36)      # 제출 없음 = 0점
 
-    only_submission = score_partner(defs, values, collectible={"doc_freshness"})  # 제출 이력이 있는 경우
+    only_submission = score_partner(defs, values, collectible={"doc_freshness"})
     assert only_submission.coverage == pytest.approx(1.0)   # 분모가 그것뿐이라 100%
-    assert only_submission.unrated                          # 그래도 등급은 보류
+    assert only_submission.unrated                          # 지표 하나로는 등급을 매기지 않는다
     assert only_submission.signal == "none"
     assert only_submission.scored_categories == ("경영환경",)
-    assert any("영역" in penalty for penalty in only_submission.penalties)
+    assert any("지표" in penalty for penalty in only_submission.penalties)
 
 
 def test_two_areas_are_enough_to_grade(conn):
