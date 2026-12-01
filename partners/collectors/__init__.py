@@ -138,6 +138,23 @@ def run_collection(conn, periods: list[str], sources: list[str] | None = None) -
                     )
 
             for fact in result.profiles:
+                if fact.code == "official_name":
+                    # 공인 상호는 개요 항목이 아니라 협력사 이름 자체를 바로잡는다.
+                    changed = models.set_official_name(
+                        conn, partner["id"], fact.value, collector.source
+                    )
+                    if changed:
+                        before, after = changed
+                        same = models.normalize_company_name(before) == models.normalize_company_name(after)
+                        models.add_change(
+                            conn, partner["id"], "개요",
+                            "상호 표기 정정" if same else "상호 변경 확인",
+                            f"{before} → {after}"
+                            f" ({models.NAME_SOURCE_LABELS.get(collector.source, collector.source)})",
+                            severity="info" if same else "warn",
+                            anchor="overview", dedupe=True,
+                        )
+                    continue
                 previous = models.put_profile_value(
                     conn, partner["id"], fact.code, fact.value, fact.valid_from, collector.source
                 )

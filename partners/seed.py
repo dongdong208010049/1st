@@ -60,6 +60,7 @@ PROFILE_FIELDS = (
     ("ceo_name", "대표자", "text", "dart", 20),
     ("established_on", "설립일", "date", "dart", 30),
     ("main_product", "주요 생산품", "text", "manual", 40),
+    ("internal_tag", "사내 구분", "text", "import", 45),
     ("phone", "전화", "text", "dart", 50),
     ("homepage", "홈페이지", "text", "dart", 60),
     ("latitude", "위도", "number", "manual", 90),

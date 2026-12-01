@@ -298,6 +298,113 @@ def test_detail_edit_changes_category(client):
     assert changed["category"] == "지그"
 
 
+# --- 공인 상호 ---------------------------------------------------------------
+
+
+def test_company_name_normalization():
+    from partners.models import normalize_company_name as norm
+
+    # 법인격 표기만 다른 것은 같은 상호로 본다.
+    assert norm("(주)동하기업") == norm("주식회사 동하기업")
+    assert norm("퍼스텍(주)") == norm("주식회사 퍼스텍")
+    assert norm("(주)에스.디.엠") == norm("에스디엠")
+    # 이름 자체가 다르면 다르다.
+    assert norm("유성공업") != norm("유성정밀")
+
+
+def test_internal_region_tag_is_split_from_name():
+    from partners.importer import split_internal_tag
+
+    assert split_internal_tag("대성산업(경북)") == ("대성산업", "경북")
+    assert split_internal_tag("(주)우진텍크(경남)") == ("(주)우진텍크", "경남")
+    assert split_internal_tag("한국정밀(본사)") == ("한국정밀", "본사")
+    # 상호의 일부인 괄호는 건드리지 않는다.
+    assert split_internal_tag("(주)에스.디.엠") == ("(주)에스.디.엠", None)
+    assert split_internal_tag("신원R&D") == ("신원R&D", None)
+
+
+def test_import_keeps_internal_name_as_alias(conn):
+    from partners import importer
+
+    data = _list_bytes([
+        ["거래처명", "사업자번호(정리)"],          # 실무 명단의 머리글 표기
+        ["대성산업(경북)", "124-81-00998"],
+    ])
+    importer.import_file(conn, data, "명단.csv", commit=True)
+    partner = models.list_partners(conn)[0]
+    assert partner["name"] == "대성산업"              # 기준 이름은 상호
+    assert partner["alias"] == "대성산업(경북)"        # 사내 표기는 보존
+    assert partner["name_source"] == "import"
+    tag = models.latest_profile_value(conn, partner["id"], "internal_tag")
+    assert tag["value"] == "경북"
+
+
+def test_official_name_replaces_list_name(conn):
+    """공인 상호를 받으면 기준 이름을 그것으로 바꾼다."""
+    partner_id = models.upsert_partner(
+        conn, name="동하기업", biz_no="1248100998", name_source="import",
+    )
+    changed = models.set_official_name(conn, partner_id, "주식회사 동하기업", "dart")
+    assert changed == ("동하기업", "주식회사 동하기업")
+
+    partner = models.get_partner(conn, partner_id)
+    assert partner["name"] == "주식회사 동하기업"
+    assert partner["name_source"] == "dart"
+    assert partner["alias"] == "동하기업"              # 이전 표기가 사내명으로 남는다
+
+
+def test_weaker_source_does_not_override_official_name(conn):
+    """DART로 확정된 상호를 명단·연금 자료가 되돌리지 않는다."""
+    partner_id = models.upsert_partner(
+        conn, name="주식회사 동하기업", biz_no="1248100998", name_source="dart",
+    )
+    assert models.set_official_name(conn, partner_id, "동하기업 안산공장", "insurance") is None
+    assert models.get_partner(conn, partner_id)["name"] == "주식회사 동하기업"
+
+    # 사람이 직접 고친 것은 반영된다.
+    assert models.set_official_name(conn, partner_id, "주식회사 동하", "manual")
+    assert models.get_partner(conn, partner_id)["name"] == "주식회사 동하"
+
+
+def test_official_name_change_is_logged(conn, monkeypatch):
+    """상호 정정은 변동이력에 남고, 표기 차이와 실제 변경을 구분한다."""
+    from partners.collectors import factory
+
+    monkeypatch.setenv("DATA_GO_KR_KEY", "dummy")
+    partner_id = models.upsert_partner(
+        conn, name="동하기업", biz_no="1248100998", name_source="import", profile="healthy",
+    )
+    monkeypatch.setattr(
+        factory, "get_json",
+        lambda url, params=None: {
+            "response": {"body": {"items": {"item": [{
+                "cmpnyNm": "주식회사 동하기업", "regstrType": "등록", "lndArea": "1200",
+            }]}}},
+        },
+    )
+    run_collection(conn, models.recent_periods("2026-09", 6), ["factory"])
+
+    assert models.get_partner(conn, partner_id)["name"] == "주식회사 동하기업"
+    change = models.list_changes(conn, limit=5)[0]
+    assert change["title"] == "상호 표기 정정"      # 표기만 다르므로 '변경'이 아니다
+    assert "공장등록 회사명" in change["detail"]
+
+
+def test_import_does_not_overwrite_confirmed_name(conn):
+    """명단을 다시 올려도 확정된 공인 상호를 되돌리지 않는다."""
+    from partners import importer
+
+    partner_id = models.upsert_partner(
+        conn, name="주식회사 동하기업", biz_no="1248100998", name_source="dart",
+    )
+    data = _list_bytes([
+        ["거래처명", "사업자번호"],
+        ["동하기업", "124-81-00998"],
+    ])
+    importer.import_file(conn, data, "명단.csv", commit=True)
+    assert models.get_partner(conn, partner_id)["name"] == "주식회사 동하기업"
+
+
 # --- 명단 등록 / 목업 차단 / 충족률 분모 ---------------------------------------
 
 
@@ -462,6 +569,21 @@ def test_coverage_cap_prevents_false_clean_grade(conn):
     assert partial.grade_cap is not None
     assert partial.grade != "A"         # 만점이어도 상한에 걸린다
     assert any("상한" in penalty for penalty in partial.penalties)
+
+
+def test_thin_collector_coverage_holds_grade(conn):
+    """연동이 하나뿐이면 그 하나로 충족률 100%가 되어 등급이 나와선 안 된다.
+
+    실제 명단 59곳을 올렸을 때, 제출자료 미징구 하나로 전 협력사가 '경고'가 됐다.
+    """
+    defs = models.list_metric_defs(conn)
+    values = _values(doc_freshness=36)      # 제출 없음 = 0점
+
+    only_submission = score_partner(defs, values, collectible={"doc_freshness"})
+    assert only_submission.coverage == pytest.approx(1.0)   # 분모가 그것뿐이라 100%
+    assert only_submission.unrated                          # 그래도 등급은 보류
+    assert only_submission.signal == "none"
+    assert any("자료원" in penalty for penalty in only_submission.penalties)
 
 
 def test_empty_partner_is_not_graded_as_risk(conn):

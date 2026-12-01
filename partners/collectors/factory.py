@@ -78,6 +78,8 @@ class FactoryCollector(Collector):
                 )
 
         profiles = [
+            # 공장등록대장의 회사명은 사업자등록증 상호를 따른다.
+            ProfileFact("official_name", (record.get("cmpnyNm") or "").strip() or None),
             ProfileFact("ceo_name", (record.get("rprsntvNm") or "").strip() or None),
             ProfileFact("address", (record.get("fctryAddr") or record.get("rdnmadr") or "").strip() or None),
             ProfileFact("main_product", (record.get("prdctnItm") or "").strip() or None),

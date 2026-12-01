@@ -86,6 +86,8 @@ class DartCollector(Collector):
         )
         if overview.get("status") == "000":
             profiles = [
+                # DART 법인명이 가장 믿을 만한 공인 상호다.
+                ProfileFact("official_name", (overview.get("corp_name") or "").strip() or None),
                 ProfileFact("ceo_name", (overview.get("ceo_nm") or "").strip() or None),
                 ProfileFact("address", (overview.get("adres") or "").strip() or None),
                 ProfileFact("established_on", _as_date(overview.get("est_dt"))),

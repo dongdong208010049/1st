@@ -231,7 +231,12 @@
           {% if change %}
             <span class="tag critical" data-tip="마지막으로 본 뒤 {{ change.n }}건 변경&#10;{{ change.title }}">변경 {{ change.n }}</span>
           {% endif %}
-          <div class="tiny muted">{{ row.partner.biz_no }} · {{ row.partner.manager or '담당 미지정' }}</div>
+          <div class="tiny muted">
+            {{ row.partner.biz_no }} · {{ row.partner.manager or '담당 미지정' }}
+            {%- if row.partner.alias and row.partner.alias != row.partner.name %}
+              · <span data-tip="사내 거래처명(명단 표기). 기준 이름은 공인 상호를 씁니다.">사내 {{ row.partner.alias }}</span>
+            {%- endif %}
+          </div>
           {% if row.score.critical_reasons %}
             <span class="alert" data-tip="{{ row.score.critical_reasons|join('&#10;') }}">
               {{ ui.icon('shield', 12) }} 즉시위험 {{ row.score.critical_reasons|length }}건

@@ -460,6 +460,11 @@ def detail(partner_id: int):
                 conn,
                 partner_id,
                 name=(request.form.get("name") or partner["name"]).strip(),
+                alias=(request.form.get("alias") or "").strip() or None,
+                name_source=(
+                    "manual" if (request.form.get("name") or "").strip() != partner["name"]
+                    else partner["name_source"]
+                ),
                 category_code=(request.form.get("category_code") or "").strip() or None,
                 relation=(request.form.get("relation") or partner["relation"]).strip(),
                 group_name=(request.form.get("group_name") or "").strip() or None,
@@ -518,6 +523,7 @@ def detail(partner_id: int):
             if partner["group_name"] else []
         ),
         relation_labels=models.RELATION_LABELS,
+        name_source_labels=models.NAME_SOURCE_LABELS,
         category_icons=CATEGORY_ICONS,
         change_icons=CHANGE_ICONS,
         submissions=models.list_submissions(conn, partner_id),

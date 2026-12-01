@@ -4,6 +4,7 @@
 항목을 추가할 때 스키마 변경 없이 행만 추가하면 리스트/상세/점수에 반영된다.
 """
 
+import re
 import sqlite3
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -18,7 +19,9 @@ CREATE TABLE IF NOT EXISTS partner_categories (
 
 CREATE TABLE IF NOT EXISTS partners (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    name        TEXT NOT NULL,
+    name        TEXT NOT NULL,             -- 공인 상호(사업자등록증·법인등기 기준)
+    alias       TEXT,                      -- 사내 거래처명(명단 원본 표기)
+    name_source TEXT,                      -- 상호 출처: import | dart | factory | manual
     biz_no      TEXT NOT NULL UNIQUE,      -- 사업자등록번호(하이픈 없음)
     corp_no     TEXT,                      -- 법인등록번호
     dart_corp_code TEXT,                   -- DART 고유번호(8자리)
@@ -163,6 +166,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE partners ADD COLUMN relation TEXT NOT NULL DEFAULT 'external'")
     if "group_name" not in columns:
         conn.execute("ALTER TABLE partners ADD COLUMN group_name TEXT")
+    if "alias" not in columns:
+        conn.execute("ALTER TABLE partners ADD COLUMN alias TEXT")
+    if "name_source" not in columns:
+        conn.execute("ALTER TABLE partners ADD COLUMN name_source TEXT")
 
 
 # --- 협력사 -----------------------------------------------------------------
@@ -172,7 +179,7 @@ def upsert_partner(conn: sqlite3.Connection, **fields) -> int:
     biz_no = fields["biz_no"]
     row = conn.execute("SELECT id FROM partners WHERE biz_no = ?", (biz_no,)).fetchone()
     columns = (
-        "name", "biz_no", "corp_no", "dart_corp_code",
+        "name", "alias", "name_source", "biz_no", "corp_no", "dart_corp_code",
         "category_code", "relation", "group_name", "industry", "manager", "tier", "profile",
     )
     values = {key: fields.get(key) for key in columns}
@@ -202,7 +209,7 @@ def get_partner(conn: sqlite3.Connection, partner_id: int) -> sqlite3.Row | None
 def update_partner_fields(conn: sqlite3.Connection, partner_id: int, **fields) -> None:
     """상세 화면에서 고칠 수 있는 항목만 갱신한다."""
     editable = (
-        "name", "category_code", "relation", "group_name",
+        "name", "alias", "name_source", "category_code", "relation", "group_name",
         "industry", "manager", "tier", "corp_no", "dart_corp_code",
     )
     updates = {key: fields[key] for key in editable if key in fields}
@@ -214,6 +221,55 @@ def update_partner_fields(conn: sqlite3.Connection, partner_id: int, **fields) -
 
 
 RELATION_LABELS = {"external": "외부 협력사", "affiliate": "계열사"}
+
+# 상호 출처의 신뢰 순서. 뒤로 갈수록 우선한다.
+NAME_SOURCE_RANK = {"import": 0, "insurance": 1, "procurement": 1, "factory": 2, "dart": 3, "manual": 4}
+NAME_SOURCE_LABELS = {
+    "import": "명단 표기", "insurance": "국민연금 사업장명", "procurement": "조달청 업체명",
+    "factory": "공장등록 회사명", "dart": "DART 법인명", "manual": "직접 입력",
+}
+
+_LEGAL_FORMS = ("주식회사", "(주)", "㈜", "유한회사", "(유)", "㈜", "합자회사", "합명회사", "유한책임회사")
+
+
+def normalize_company_name(name: str | None) -> str:
+    """표기 차이를 걷어낸 상호(비교용).
+
+    '(주)동하기업'과 '주식회사 동하기업'은 같은 상호의 다른 표기다. 법인격 표기와
+    공백·점·중간기호를 지우고 비교해, 표기만 다른 것과 실제로 다른 것을 구분한다.
+    """
+    text = str(name or "")
+    for form in _LEGAL_FORMS:
+        text = text.replace(form, "")
+    return re.sub(r"[\s.·,_\-()（）]", "", text).lower()
+
+
+def set_official_name(
+    conn: sqlite3.Connection, partner_id: int, official: str, source: str
+) -> tuple[str, str] | None:
+    """공인 상호를 받아 기준 이름을 갱신한다.
+
+    더 믿을 만한 출처에서 온 이름만 반영하고, 표기만 다른 경우에도 공인 표기로 맞춘다.
+    바뀌었으면 (이전 이름, 새 이름)을 돌려준다.
+    """
+    official = (official or "").strip()
+    if not official:
+        return None
+    partner = get_partner(conn, partner_id)
+    if partner is None:
+        return None
+
+    current_rank = NAME_SOURCE_RANK.get(partner["name_source"] or "import", 0)
+    new_rank = NAME_SOURCE_RANK.get(source, 0)
+    if new_rank < current_rank or official == partner["name"]:
+        return None
+
+    previous = partner["name"]
+    conn.execute(
+        "UPDATE partners SET name = ?, name_source = ?, alias = COALESCE(alias, ?) WHERE id = ?",
+        (official, source, previous, partner_id),
+    )
+    return previous, official
 
 
 def list_groups(conn: sqlite3.Connection) -> list[sqlite3.Row]:
@@ -496,6 +552,7 @@ DEFAULT_PROFILE_LABELS = {
     "ceo_name": ("대표자", "text", 20),
     "established_on": ("설립일", "date", 30),
     "main_product": ("주요 생산품", "text", 40),
+    "internal_tag": ("사내 구분", "text", 45),
     "phone": ("전화", "text", 50),
     "homepage": ("홈페이지", "text", 60),
     "latitude": ("위도", "number", 90),

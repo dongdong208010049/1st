@@ -15,6 +15,14 @@
         {{ ui.category_badge(partner.category_code, category_labels, cat_class) }}
       </h1>
       <p class="small muted" style="margin:6px 0 0">
+        {% if partner.name_source and partner.name_source != 'import' %}
+          <span class="tag ok" data-tip="공인 상호로 확인된 이름입니다">{{ name_source_labels.get(partner.name_source, partner.name_source) }}</span>
+        {% else %}
+          <span class="tag" data-tip="아직 명단 표기 그대로입니다. 수집에서 공인 상호를 받으면 자동으로 정정됩니다.">명단 표기</span>
+        {% endif %}
+        {% if partner.alias and partner.alias != partner.name %}
+          <span class="tag" data-tip="사내 거래처명">사내 {{ partner.alias }}</span>
+        {% endif %}
         {% if partner.relation == 'affiliate' %}<span class="tag ok">계열사</span>{% endif %}
         {% if partner.group_name %}<span class="tag" data-tip="기업집단">{{ partner.group_name }}</span>{% endif %}
         사업자번호 {{ partner.biz_no }} · {{ partner.industry or '세부업종 미지정' }}

@@ -35,6 +35,11 @@ COVERAGE_CAPS = ((0.35, "C"), (0.55, "B"))
 # 지표 한두 개만 들어온 상태에서 나온 점수는 그 회사의 상태가 아니라 수집 진행률이다.
 # 등급 대신 '자료 부족'으로 두고, 폐업·부도 같은 확인된 사실만 그대로 띄운다.
 MIN_GRADE_COVERAGE = 0.2
+
+# 연동이 거의 없어 '채울 수 있는 지표'가 전체의 이만큼도 안 되면 등급을 매기지 않는다.
+# 지표 하나만 켜져 있으면 그 하나로 충족률 100%가 되어 등급이 나와 버린다.
+# (제출자료 미징구 하나로 전 협력사가 '경고'가 되던 경우)
+MIN_SCORABLE_RATIO = 0.25
 GRADE_CEILING = {"C": SIGNAL_WARN - 0.1, "B": 84.9}
 
 # 즉시위험 규칙: (지표코드, 비교, 기준값, 사유)
@@ -286,6 +291,10 @@ def score_partner(
     base = weighted_sum / weight_total if weight_total else None
     coverage = weight_total / scorable_weight if scorable_weight else 0.0
 
+    # 감시 기반 자체가 얼마나 깔려 있는지(연동 상태). 충족률과는 다른 축이다.
+    total_weight = sum(float(defn["weight"] or 0) for defn in metric_defs)
+    scorable_ratio = scorable_weight / total_weight if total_weight else 0.0
+
     penalties: list[str] = []
     last_collected_at = max(collected_stamps) if collected_stamps else None
     overall_age = _days_since(last_collected_at, today)
@@ -307,9 +316,11 @@ def score_partner(
         base = max(0.0, min(100.0, base))
 
     # 자료가 거의 없으면 등급을 매기지 않는다(수집 전 상태를 위험으로 읽지 않게).
-    unrated = weight_total > 0 and coverage < MIN_GRADE_COVERAGE
-    if weight_total == 0:
-        unrated = True
+    unrated = (
+        weight_total == 0
+        or coverage < MIN_GRADE_COVERAGE
+        or scorable_ratio < MIN_SCORABLE_RATIO
+    )
 
     # 자료가 적게 모인 협력사는 등급 상한을 적용한다.
     grade_cap = None
@@ -354,9 +365,15 @@ def score_partner(
         )
 
     if unrated:
-        penalties.append(
-            f"자료 충족률 {coverage * 100:.0f}% — 등급을 매기기에 부족합니다"
-        )
+        if scorable_ratio < MIN_SCORABLE_RATIO:
+            penalties.append(
+                f"연동된 자료원이 전체 지표의 {scorable_ratio * 100:.0f}%뿐입니다"
+                " — 등급을 매기지 않습니다"
+            )
+        else:
+            penalties.append(
+                f"자료 충족률 {coverage * 100:.0f}% — 등급을 매기기에 부족합니다"
+            )
         return PartnerScore(
             score=base,
             grade="-",

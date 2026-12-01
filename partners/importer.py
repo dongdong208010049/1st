@@ -28,7 +28,7 @@ from . import models
 # 머리글 → 내부 필드. 공백·괄호를 지우고 비교하므로 '사업자 등록번호(10자리)'도 걸린다.
 HEADER_ALIASES = {
     "name": ("협력사명", "협력사", "업체명", "업체", "회사명", "회사", "상호", "상호명", "거래처명", "name", "company"),
-    "biz_no": ("사업자등록번호", "사업자번호", "사업자등록", "등록번호", "사업자", "bizno", "biz_no", "businessnumber"),
+    "biz_no": ("사업자등록번호", "사업자번호", "사업자등록", "사업자", "bizno", "biz_no", "businessnumber"),
     "category": ("업종", "업종구분", "분류", "구분업종", "품목구분", "category", "type"),
     "manager": ("담당자", "담당", "내부담당자", "구매담당", "manager", "owner"),
     "tier": ("차수", "구분", "등급구분", "협력단계", "tier", "grade"),
@@ -53,6 +53,26 @@ CATEGORY_ALIASES = {
 
 AFFILIATE_WORDS = ("계열", "계열사", "affiliate", "내부", "관계사", "y", "o", "예")
 
+# 사내 명단은 동명이인을 구분하려고 상호 뒤에 지역을 붙여 둔다
+# (예: '대성산업(경북)'). 등기상 상호가 아니므로 떼어 내고 따로 보관한다.
+REGION_TAGS = (
+    "서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종",
+    "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주",
+    "본사", "공장", "지점", "사업장",
+)
+
+
+def split_internal_tag(raw_name: str) -> tuple[str, str | None]:
+    """'대성산업(경북)' → ('대성산업', '경북'). 사내 구분 표기만 떼어 낸다."""
+    name = str(raw_name or "").strip()
+    match = re.search(r"[(（]\s*([^()（）]{1,6})\s*[)）]\s*$", name)
+    if not match:
+        return name, None
+    inside = match.group(1).strip()
+    if any(inside.startswith(tag) for tag in REGION_TAGS):
+        return name[: match.start()].strip(), inside
+    return name, None
+
 
 @dataclass
 class Row:
@@ -61,6 +81,8 @@ class Row:
     line: int
     raw: dict
     name: str = ""
+    alias: str | None = None
+    internal_tag: str | None = None
     biz_no: str = ""
     category_code: str | None = None
     category_label: str | None = None
@@ -137,18 +159,42 @@ def _clean_header(value: str) -> str:
     return re.sub(r"[\s_()\[\]·.]", "", str(value or "")).lower()
 
 
+# (정제된 별칭, 필드). 긴 별칭을 먼저 본다 — '법인등록번호'가 '사업자등록번호'보다
+# 먼저 걸려야 서로 엉키지 않는다.
+_ALIAS_INDEX = sorted(
+    (
+        (_clean_header(alias), field_name)
+        for field_name, aliases in HEADER_ALIASES.items()
+        for alias in aliases
+    ),
+    key=lambda pair: -len(pair[0]),
+)
+
+
+def _match_header(header: str) -> str | None:
+    """머리글 한 칸이 어느 필드인지 고른다.
+
+    실무 명단은 '사업자번호(정리)', '사업자등록번호 10자리'처럼 주석이 붙어 온다.
+    완전일치를 먼저 보고, 없으면 별칭을 포함하는지로 판단한다.
+    """
+    cleaned = _clean_header(header)
+    if not cleaned:
+        return None
+    for alias, field_name in _ALIAS_INDEX:
+        if cleaned == alias:
+            return field_name
+    for alias, field_name in _ALIAS_INDEX:
+        if len(alias) >= 3 and alias in cleaned:
+            return field_name
+    return None
+
+
 def _map_headers(headers: list[str]) -> dict[int, str]:
     mapping: dict[int, str] = {}
     for index, header in enumerate(headers):
-        cleaned = _clean_header(header)
-        if not cleaned:
-            continue
-        for field_name, aliases in HEADER_ALIASES.items():
-            if field_name in mapping.values():
-                continue
-            if cleaned in (_clean_header(alias) for alias in aliases):
-                mapping[index] = field_name
-                break
+        field_name = _match_header(header)
+        if field_name and field_name not in mapping.values():
+            mapping[index] = field_name
     return mapping
 
 
@@ -238,7 +284,10 @@ def parse(table: list[list[str]], conn=None) -> ImportReport:
             continue
 
         row = Row(line=offset, raw=values)
-        row.name = values.get("name", "").strip()
+        raw_name = values.get("name", "").strip()
+        # 기준 이름은 공인 상호로 간다. 명단 표기는 사내 거래처명으로 남긴다.
+        row.name, row.internal_tag = split_internal_tag(raw_name)
+        row.alias = raw_name if raw_name != row.name else None
         digits = normalize_biz_no(values.get("biz_no", ""))
         row.biz_no = digits
 
@@ -303,7 +352,14 @@ def apply(conn, report: ImportReport) -> ImportReport:
 
         partner_id = models.upsert_partner(
             conn,
-            name=row.name or (existing["name"] if existing else row.name),
+            # 이미 더 믿을 만한 출처(DART·공장등록)로 확정된 상호는 명단이 덮지 않는다.
+            name=(
+                existing["name"]
+                if existing and (existing["name_source"] or "import") != "import"
+                else (row.name or (existing["name"] if existing else row.name))
+            ),
+            alias=row.alias or (existing["alias"] if existing else None),
+            name_source=(existing["name_source"] if existing else None) or "import",
             biz_no=row.biz_no,
             corp_no=keep(row.corp_no, "corp_no"),
             dart_corp_code=keep(row.dart_corp_code, "dart_corp_code"),
@@ -320,6 +376,10 @@ def apply(conn, report: ImportReport) -> ImportReport:
         )
         if row.address:
             models.put_profile_value(conn, partner_id, "address", row.address, source="import")
+        if row.internal_tag:
+            models.put_profile_value(
+                conn, partner_id, "internal_tag", row.internal_tag, source="import"
+            )
         if not existing:
             models.add_change(
                 conn, partner_id, "신규", "협력사 등록",
