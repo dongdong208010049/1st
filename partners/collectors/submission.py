@@ -18,8 +18,9 @@ from datetime import date
 from .. import models
 from .base import Collector, CollectResult, Reading
 
-# 제출 기록이 아예 없을 때 쓸 경과월. bad_value보다 크게 두어 0점이 되게 한다.
-NEVER_SUBMITTED_MONTHS = 36.0
+# 한 번이라도 받은 적이 있어야 '경과'를 따질 수 있다.
+# 아직 징구를 시작하지 않은 협력사를 0점 처리하면, 우리 쪽 업무 진행 상황이
+# 그 협력사의 위험으로 둔갑한다. 그래서 기록이 없으면 값을 만들지 않는다.
 
 
 class SubmissionCollector(Collector):
@@ -44,18 +45,21 @@ class SubmissionCollector(Collector):
         submissions = models.list_submissions(conn, partner["id"], limit=200)
         required = [row for row in submissions if row["doc_type"] in models.REQUIRED_DOC_TYPES]
 
+        if not required:
+            # 징구를 시작하기 전이다. 모르는 것을 나쁜 것으로 적지 않는다.
+            return CollectResult()
+
         readings: list[Reading] = []
         for period in periods:
             # 그 기간까지 제출된 자료만 보고 경과월을 계산한다(과거 시점 재현).
             past = [row for row in required if row["submitted_on"][:7] <= period]
-            if past:
-                latest = max(row["submitted_on"] for row in past)
-                months = _months_between(latest[:7], period)
-                text = f"제출 {months:.0f}개월 전"
-            else:
-                months = NEVER_SUBMITTED_MONTHS
-                text = "제출 없음"
-            readings.append(Reading(period, "doc_freshness", float(months), text=text))
+            if not past:
+                continue
+            latest = max(row["submitted_on"] for row in past)
+            months = _months_between(latest[:7], period)
+            readings.append(
+                Reading(period, "doc_freshness", float(months), text=f"제출 {months:.0f}개월 전")
+            )
 
         # 마지막 기간은 실제 오늘 기준으로 한 번 더 덮어써 화면 표시를 맞춘다.
         if required:

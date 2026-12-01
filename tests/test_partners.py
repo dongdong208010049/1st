@@ -23,6 +23,7 @@ def conn(tmp_path):
 def seeded(conn):
     """최근 12개월만 채운 빠른 픽스처(대부분의 테스트에 충분하다)."""
     seed.seed_sample_partners(conn)
+    seed.seed_sample_submissions(conn)
     seed.seed_profile_samples(conn)
     run_collection(conn, models.recent_periods(models.current_period(), 12))
     return conn
@@ -298,6 +299,74 @@ def test_detail_edit_changes_category(client):
     assert changed["category"] == "지그"
 
 
+def test_confirmed_two_apis_catch_the_dangerous_ones(conn):
+    """국세청 + 국민연금 둘만 있어도 폐업·인원 급감은 반드시 잡아야 한다.
+
+    등급은 영역이 하나뿐이라 보류되지만, 확인된 사실은 등급과 무관하게 경고한다.
+    """
+    defs = models.list_metric_defs(conn)
+    collectible = {
+        "biz_status", "headcount_change_3m", "turnover_3m",
+        "avg_pay_change_6m", "pension_arrears", "pension_status",
+    }
+
+    # 정상 — 등급은 보류되지만 경고는 아니다.
+    healthy = score_partner(
+        defs, _values(biz_status=0, headcount_change_3m=2, turnover_3m=3),
+        collectible=collectible,
+    )
+    assert healthy.unrated
+    assert healthy.signal == "none"
+    assert not healthy.critical_reasons
+
+    # 폐업 — 등급 보류 상태라도 경고가 뜬다.
+    closed = score_partner(
+        defs, _values(biz_status=2, headcount_change_3m=0), collectible=collectible
+    )
+    assert closed.signal == "red"
+    assert closed.grade == "E"
+
+    # 인원 급감 — 같은 조건에서 잡힌다.
+    shrinking = score_partner(
+        defs, _values(biz_status=0, headcount_change_3m=-35), collectible=collectible
+    )
+    assert shrinking.signal == "red"
+    assert any("인원" in reason for reason in shrinking.critical_reasons)
+
+
+def test_unverified_apis_need_explicit_endpoint(monkeypatch):
+    """제공 여부가 확인되지 않은 경로는 키만으로 켜지지 않는다."""
+    from partners.collectors import COLLECTORS
+
+    monkeypatch.setenv("DATA_GO_KR_KEY", "dummy")
+    monkeypatch.setenv("PARTNERS_MOCK", "off")
+    by_source = {c.source: c for c in COLLECTORS}
+
+    assert by_source["nts"].mode() == "live"          # 확인된 경로는 켜진다
+    assert by_source["insurance"].mode() == "live"
+    for source in ("factory", "health", "procurement"):
+        assert by_source[source].mode() == "off", source
+
+    monkeypatch.setenv("FACTORY_API_URL", "https://example.test/factory")
+    assert by_source["factory"].mode() == "live"      # 주소를 직접 넣으면 켜진다
+
+
+def test_submission_metric_waits_for_first_document(conn):
+    """징구를 시작하기 전의 '제출 없음'은 협력사의 흠이 아니다."""
+    partner_id = models.upsert_partner(conn, name="신규사", biz_no="1248100998", profile="healthy")
+    periods = models.recent_periods(models.current_period(), 6)
+
+    run_collection(conn, periods, ["submission"])
+    assert "doc_freshness" not in models.values_as_of(conn, partner_id, periods[-1])
+
+    models.add_submission(
+        conn, partner_id, doc_type="표준재무제표증명",
+        submitted_on=f"{models.current_period()}-05", period="2025 회계연도",
+    )
+    run_collection(conn, periods, ["submission"])
+    assert models.values_as_of(conn, partner_id, periods[-1])["doc_freshness"]["value"] == 0.0
+
+
 # --- 공인 상호 ---------------------------------------------------------------
 
 
@@ -371,6 +440,7 @@ def test_official_name_change_is_logged(conn, monkeypatch):
     from partners.collectors import factory
 
     monkeypatch.setenv("DATA_GO_KR_KEY", "dummy")
+    monkeypatch.setenv("FACTORY_API_URL", "https://example.test/factory")
     partner_id = models.upsert_partner(
         conn, name="동하기업", biz_no="1248100998", name_source="import", profile="healthy",
     )
@@ -579,7 +649,7 @@ def test_thin_collector_coverage_holds_grade(conn):
     defs = models.list_metric_defs(conn)
     values = _values(doc_freshness=36)      # 제출 없음 = 0점
 
-    only_submission = score_partner(defs, values, collectible={"doc_freshness"})
+    only_submission = score_partner(defs, values, collectible={"doc_freshness"})  # 제출 이력이 있는 경우
     assert only_submission.coverage == pytest.approx(1.0)   # 분모가 그것뿐이라 100%
     assert only_submission.unrated                          # 그래도 등급은 보류
     assert only_submission.signal == "none"
@@ -664,12 +734,11 @@ def test_doc_freshness_tracks_submission(conn):
     partner_id = models.upsert_partner(conn, name="성진지그", biz_no="9218609012", profile="small_healthy")
     periods = models.recent_periods(models.current_period(), 6)
 
-    # 제출 기록이 없으면 '제출 없음'으로 최저점이 된다.
+    # 징구를 시작하기 전이면 값을 만들지 않는다(우리 진행 상황을 협력사 위험으로
+    # 적지 않기 위해서다).
     run_collection(conn, periods, ["submission"])
-    empty = models.values_as_of(conn, partner_id, periods[-1])["doc_freshness"]
-    assert empty["text_value"] == "제출 없음"
+    assert "doc_freshness" not in models.values_as_of(conn, partner_id, periods[-1])
     defn = next(d for d in models.list_metric_defs(conn) if d["code"] == "doc_freshness")
-    assert score_metric(defn, empty["value"]) == 0.0
 
     # 이번 달 제출하면 경과 0개월이 되어 만점이다.
     models.add_submission(
@@ -1044,8 +1113,8 @@ def test_optional_doc_types_do_not_affect_freshness(conn):
         submitted_on=f"{models.current_period()}-01", period="2026 상반기",
     )
     run_collection(conn, models.recent_periods(models.current_period(), 6), ["submission"])
-    value = models.values_as_of(conn, partner_id, models.current_period())["doc_freshness"]
-    assert value["text_value"] == "제출 없음"
+    # 선택 자료만으로는 '제출 경과'가 생기지 않는다.
+    assert "doc_freshness" not in models.values_as_of(conn, partner_id, models.current_period())
 
     models.add_submission(
         conn, partner_id, doc_type="표준재무제표증명",

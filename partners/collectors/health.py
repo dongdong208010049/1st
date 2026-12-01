@@ -24,6 +24,14 @@ class HealthInsuranceCollector(Collector):
     provision = "unverified"
     note = "포털에서 오픈API를 찾지 못했다는 보고가 있다. 국민연금 자료와 내용이 겹치므로 없어도 무방하다."
 
+    def available(self) -> bool:
+        """오픈API 제공이 확인되지 않은 경로라 명시적으로 켜야 동작한다.
+
+        키만 있다고 켜면 있는지도 모르는 주소를 두드리게 되고, 화면에는
+        '실 연동'으로 보인다. 엔드포인트를 직접 넣었을 때만 쓴다.
+        """
+        return bool(os.environ.get("HEALTH_API_URL")) and super().available()
+
     def collect_live(self, partner, periods: list[str], conn=None) -> CollectResult:
         payload = get_json(
             os.environ.get("HEALTH_API_URL") or DEFAULT_ENDPOINT,

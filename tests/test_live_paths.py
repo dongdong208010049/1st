@@ -123,6 +123,8 @@ def test_dart_parses_financials_and_overview(partner, monkeypatch):
 def test_factory_parses_registration(partner, monkeypatch):
     conn, row = partner
     monkeypatch.setenv("DATA_GO_KR_KEY", "dummy")
+    # 제공 여부가 확인되지 않은 경로라 엔드포인트를 직접 지정해야 켜진다.
+    monkeypatch.setenv("FACTORY_API_URL", "https://example.test/factory")
     monkeypatch.setattr(
         factory, "get_json",
         lambda url, params=None: {
@@ -147,6 +149,8 @@ def test_factory_parses_registration(partner, monkeypatch):
 def test_factory_cancellation_raises_event(partner, monkeypatch):
     conn, row = partner
     monkeypatch.setenv("DATA_GO_KR_KEY", "dummy")
+    # 제공 여부가 확인되지 않은 경로라 엔드포인트를 직접 지정해야 켜진다.
+    monkeypatch.setenv("FACTORY_API_URL", "https://example.test/factory")
     monkeypatch.setattr(
         factory, "get_json",
         lambda url, params=None: {
@@ -163,6 +167,8 @@ def test_factory_cancellation_raises_event(partner, monkeypatch):
 def test_health_parses_and_cross_checks(partner, monkeypatch):
     conn, row = partner
     monkeypatch.setenv("DATA_GO_KR_KEY", "dummy")
+    # 제공 여부가 확인되지 않은 경로라 엔드포인트를 직접 지정해야 켜진다.
+    monkeypatch.setenv("HEALTH_API_URL", "https://example.test/health")
     monkeypatch.setattr(
         health, "get_json",
         lambda url, params=None: {
@@ -185,6 +191,8 @@ def test_health_parses_and_cross_checks(partner, monkeypatch):
 def test_procurement_rolls_up_awards(partner, monkeypatch):
     conn, row = partner
     monkeypatch.setenv("DATA_GO_KR_KEY", "dummy")
+    # 제공 여부가 확인되지 않은 경로라 엔드포인트를 직접 지정해야 켜진다.
+    monkeypatch.setenv("PROCUREMENT_API_URL", "https://example.test/procurement")
     monkeypatch.setattr(
         procurement, "get_json",
         lambda url, params=None: {

@@ -37,6 +37,14 @@ class FactoryCollector(Collector):
     provision = "unverified"
     note = "포털에서 오픈API를 찾지 못했다는 보고가 있다. 팩토리온에서 받은 공장등록 자료를 CSV로 적재하거나, 공장등록증명을 징구해 직접 입력한다."
 
+    def available(self) -> bool:
+        """오픈API 제공이 확인되지 않은 경로라 명시적으로 켜야 동작한다.
+
+        키만 있다고 켜면 있는지도 모르는 주소를 두드리게 되고, 화면에는
+        '실 연동'으로 보인다. 엔드포인트를 직접 넣었을 때만 쓴다.
+        """
+        return bool(os.environ.get("FACTORY_API_URL")) and super().available()
+
     def collect_live(self, partner, periods: list[str], conn=None) -> CollectResult:
         payload = get_json(
             os.environ.get("FACTORY_API_URL") or DEFAULT_ENDPOINT,
