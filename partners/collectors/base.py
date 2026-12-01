@@ -14,9 +14,23 @@ from datetime import date
 
 HTTP_TIMEOUT_SECONDS = 15
 
+# 목업(가짜 데이터) 허용 여부.
+#   PARTNERS_MOCK=off  →  키가 없는 수집기는 값을 만들지 않고 건너뛴다.
+# 실제 협력사 명단을 올린 뒤에는 반드시 off로 둔다. 실명 협력사에 지어낸
+# 부채비율·폐업 표시가 붙으면 그 자체가 사고다.
+MOCK_OFF_VALUES = {"off", "0", "false", "no", "disabled"}
+
+
+def mock_enabled() -> bool:
+    return os.environ.get("PARTNERS_MOCK", "on").strip().lower() not in MOCK_OFF_VALUES
+
 
 class CollectorError(RuntimeError):
     """외부 자료를 가져오지 못했을 때 발생한다."""
+
+
+class CollectorSkipped(RuntimeError):
+    """목업이 꺼져 있고 실 연동도 없어 수집을 건너뛴다(오류가 아니다)."""
 
 
 @dataclass
@@ -69,10 +83,17 @@ class Collector:
     def collect(self, partner, periods: list[str], conn=None) -> CollectResult:
         if self.available():
             return self.collect_live(partner, periods, conn)
+        if not mock_enabled():
+            raise CollectorSkipped(
+                f"{self.label}: 연동 설정이 없어 건너뜁니다"
+                f"{' (' + ', '.join(self.env_keys) + ' 필요)' if self.env_keys else ''}"
+            )
         return self.collect_mock(partner, periods, conn)
 
     def mode(self) -> str:
-        return "live" if self.available() else "mock"
+        if self.available():
+            return "live"
+        return "mock" if mock_enabled() else "off"
 
     def collect_live(self, partner, periods: list[str], conn=None) -> CollectResult:
         raise NotImplementedError

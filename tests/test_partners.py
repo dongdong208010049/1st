@@ -110,9 +110,10 @@ def test_weighted_average_ignores_missing_metrics(conn):
     assert result.score == pytest.approx(100.0)
     # 두 지표만 채워졌으므로 충족률은 1보다 작다.
     assert 0 < result.coverage < 1
-    # 만점이어도 자료가 이만큼 비어 있으면 등급 상한이 걸린다.
-    assert result.grade_cap == "C"
-    assert result.grade == "C"
+    # 이 정도 자료로는 등급을 매기지 않는다(수집 진행률을 등급으로 읽지 않게).
+    assert result.unrated
+    assert result.grade == "-"
+    assert result.signal == "none"
 
 
 def test_closed_business_forces_grade_e(conn):
@@ -297,6 +298,135 @@ def test_detail_edit_changes_category(client):
     assert changed["category"] == "지그"
 
 
+# --- 명단 등록 / 목업 차단 / 충족률 분모 ---------------------------------------
+
+
+def test_business_number_checksum():
+    from partners.importer import format_biz_no, normalize_biz_no, valid_biz_no
+
+    assert valid_biz_no(normalize_biz_no("124-81-00998"))   # 실제 번호
+    assert valid_biz_no("2208162517")
+    assert not valid_biz_no("1234567890")                   # 검증식 불일치
+    assert not valid_biz_no("12345")
+    assert format_biz_no("1248100998") == "124-81-00998"
+
+
+def _list_bytes(rows, encoding="utf-8-sig"):
+    import csv, io
+
+    buffer = io.StringIO()
+    csv.writer(buffer).writerows(rows)
+    return buffer.getvalue().encode(encoding)
+
+
+def test_import_reads_korean_list(conn):
+    from partners import importer
+
+    data = _list_bytes([
+        ["2026년 협력사 명단", "", "", ""],                      # 제목 줄
+        ["협력사명", "사업자등록번호", "업종", "담당자"],
+        ["가나정밀", "124-81-00998", "금형", "김철수"],
+        ["다라테크", "2208162517", "양산처", "이영희"],
+        ["오타상사", "123-45-67890", "지그", "박민수"],          # 검증 실패
+        ["", "107-86-14075", "금형", ""],                        # 이름 없음
+        ["중복사", "1248100998", "금형", ""],                    # 중복
+    ], encoding="cp949")                                          # 한글 엑셀 기본 인코딩
+
+    report = importer.import_file(conn, data, "명단.csv")
+    assert len(report.valid) == 2
+    assert len(report.errors) == 3
+    assert [row.name for row in report.valid] == ["가나정밀", "다라테크"]
+    assert any("검증 실패" in row.error for row in report.errors)
+    assert any("중복" in row.error for row in report.errors)
+    # 업종은 한글 이름으로 와도 분류 코드로 이어진다.
+    assert report.valid[0].category_code == "mold"
+
+
+def test_import_applies_and_is_idempotent(conn):
+    from partners import importer
+
+    data = _list_bytes([
+        ["협력사명", "사업자등록번호", "업종", "담당자", "구분", "기업집단"],
+        ["가나정밀", "124-81-00998", "금형", "김철수", "1차", ""],
+        ["한빛전장", "2208162517", "양산처", "이영희", "계열", "한빛그룹"],
+    ])
+    importer.import_file(conn, data, "명단.csv", commit=True)
+    names = {row["name"]: row for row in models.list_partners(conn)}
+    assert "가나정밀" in names
+    assert names["한빛전장"]["relation"] == "affiliate"      # '계열'을 알아본다
+    assert names["한빛전장"]["group_name"] == "한빛그룹"
+    assert names["가나정밀"]["category_code"] == "mold"
+
+    # 같은 파일을 다시 올려도 늘어나지 않는다.
+    before = len(models.list_partners(conn))
+    importer.import_file(conn, data, "명단.csv", commit=True)
+    assert len(models.list_partners(conn)) == before
+
+
+def test_import_does_not_overwrite_existing_values(conn):
+    from partners import importer
+
+    partner_id = models.upsert_partner(
+        conn, name="가나정밀", biz_no="1248100998",
+        manager="김철수", industry="정밀가공", category_code="mold",
+    )
+    data = _list_bytes([
+        ["협력사명", "사업자등록번호", "담당자"],
+        ["가나정밀", "124-81-00998", ""],         # 담당자 비어 있음
+    ])
+    importer.import_file(conn, data, "명단.csv", commit=True)
+    partner = models.get_partner(conn, partner_id)
+    assert partner["manager"] == "김철수"          # 비워진 값이 기존 값을 지우지 않는다
+    assert partner["industry"] == "정밀가공"
+
+
+def test_mock_off_skips_instead_of_inventing(conn, monkeypatch):
+    """실명 협력사에 지어낸 값이 붙지 않아야 한다."""
+    monkeypatch.setenv("PARTNERS_MOCK", "off")
+    models.upsert_partner(conn, name="실제협력사", biz_no="1248100998", profile="healthy")
+
+    summaries = {s["source"]: s for s in run_collection(conn, models.recent_periods("2026-09", 6))}
+    assert summaries["dart"]["status"] == "skipped"
+    assert summaries["dart"]["records"] == 0
+    assert "DART_API_KEY" in summaries["dart"]["message"]
+
+    # 연동이 필요한 지표는 아예 저장되지 않는다.
+    stored = conn.execute(
+        "SELECT DISTINCT metric_code FROM metric_values"
+    ).fetchall()
+    codes = {row["metric_code"] for row in stored}
+    assert "debt_ratio" not in codes
+    assert "headcount" not in codes
+
+
+def test_coverage_denominator_follows_active_collectors(conn):
+    """연동이 꺼져 못 채우는 지표 때문에 '자료 부족'으로 보이면 안 된다."""
+    values = _values(
+        biz_status=0, headcount_change_3m=0, turnover_3m=4,
+        avg_pay_change_6m=1, pension_arrears=0, worker_gap=-5,
+        insured_gap=-3, doc_freshness=2, public_award_change=5,
+    )
+    defs = models.list_metric_defs(conn)
+
+    # 모든 지표를 분모로 보면 충족률이 낮게 잡혀 등급 상한까지 걸린다.
+    everything = score_partner(defs, values)
+    assert everything.coverage < 0.35
+    assert everything.grade_cap == "C"
+
+    # 실제로 채울 수 있는 지표만 분모로 보면 제 충족률이 나오고 상한도 풀린다.
+    collectible = {
+        "biz_status", "headcount_change_3m", "turnover_3m", "avg_pay_change_6m",
+        "pension_arrears", "worker_gap", "insured_gap", "doc_freshness",
+        "public_award_change",
+    }
+    scoped = score_partner(defs, values, collectible=collectible)
+    assert not scoped.unrated
+    assert scoped.coverage == pytest.approx(1.0)
+    assert scoped.grade_cap is None
+    assert scoped.grade == "A"
+    assert scoped.score == everything.score   # 점수 자체는 그대로다
+
+
 # --- 소규모(비외감) 협력사 모니터링 -----------------------------------------
 
 
@@ -318,13 +448,35 @@ def test_small_partner_has_no_dart_data_but_is_still_scored(seeded):
 
 
 def test_coverage_cap_prevents_false_clean_grade(conn):
-    """자료가 거의 없는데 만점이면 등급에 상한이 걸려야 한다."""
+    """등급을 매길 만큼은 모였지만 비어 있는 곳이 많으면 상한이 걸려야 한다."""
     defs = models.list_metric_defs(conn)
-    sparse = score_partner(defs, _values(headcount_change_3m=0))
-    assert sparse.score == pytest.approx(100.0)
-    assert sparse.grade_cap is not None
-    assert sparse.grade != "A"
-    assert any("상한" in penalty for penalty in sparse.penalties)
+    partial = score_partner(
+        defs,
+        _values(
+            debt_ratio=100, current_ratio=150, equity_impairment=0,
+            revenue_yoy=10, op_margin=8, headcount_change_3m=0,
+        ),
+    )
+    assert partial.score == pytest.approx(100.0)
+    assert not partial.unrated          # 등급은 매긴다
+    assert partial.grade_cap is not None
+    assert partial.grade != "A"         # 만점이어도 상한에 걸린다
+    assert any("상한" in penalty for penalty in partial.penalties)
+
+
+def test_empty_partner_is_not_graded_as_risk(conn):
+    """막 등록해 자료가 없는 협력사를 '경고'로 보여주면 안 된다."""
+    defs = models.list_metric_defs(conn)
+    # 제출자료 미제출 하나만 들어온 상태(명단 등록 직후 실제로 이렇게 된다).
+    fresh = score_partner(defs, _values(doc_freshness=36))
+    assert fresh.grade == "-"
+    assert fresh.signal == "none"
+    assert fresh.unrated
+
+    # 그래도 확인된 사실은 그대로 경고한다.
+    closed = score_partner(defs, _values(doc_freshness=36, biz_status=2))
+    assert closed.grade == "E"
+    assert closed.signal == "red"
 
 
 def test_avg_pay_is_derived_from_pension_notice():

@@ -1,0 +1,144 @@
+{% extends "partners/base.html" %}
+{% import "partners/_macros.html" as ui %}
+{% block title %}협력사 명단 등록 · 협력사 종합 모니터링{% endblock %}
+
+{% block content %}
+<div class="split" style="grid-template-columns: minmax(320px, 420px) 1fr">
+  <div>
+    <div class="card">
+      <h2>{{ ui.icon('doc') }} 명단 올리기</h2>
+      <p class="small muted">
+        엑셀(.xlsx)이나 CSV를 그대로 올리세요. 머리글만 맞으면 열 순서는 상관없습니다.
+        올려도 바로 저장되지 않고 <strong>미리보기</strong>로 먼저 확인합니다.
+      </p>
+      <form method="post" enctype="multipart/form-data" class="filters" style="margin-top:10px">
+        <input type="file" name="file" accept=".csv,.xlsx,.xlsm" required>
+        <button type="submit" name="action" value="preview">미리보기</button>
+      </form>
+      {% if error %}<span class="alert" style="margin-top:10px">{{ error }}</span>{% endif %}
+    </div>
+
+    <div class="card">
+      <h2>명단 양식</h2>
+      <p class="small muted">아래 두 열만 있으면 됩니다. 나머지는 있으면 같이 채워집니다.</p>
+      <div class="kv"><span class="small"><strong>협력사명</strong> <span class="muted">(필수)</span></span><span class="tiny muted">업체명·회사명·상호도 인식</span></div>
+      <div class="kv"><span class="small"><strong>사업자등록번호</strong> <span class="muted">(필수)</span></span><span class="tiny muted">하이픈 있어도 됨</span></div>
+      <div class="kv"><span class="small">업종</span><span class="tiny muted">금형·양산처·지그·검사구…</span></div>
+      <div class="kv"><span class="small">담당자 / 차수</span><span class="tiny muted">구분에 '계열'이면 계열사</span></div>
+      <div class="kv"><span class="small">기업집단 / 세부품목 / 주소</span><span class="tiny muted">선택</span></div>
+      <p class="tiny muted" style="margin-top:10px">
+        사업자등록번호는 국세청 검증식으로 확인합니다. 오타가 있으면 그 줄만 빼고 알려드립니다.
+      </p>
+    </div>
+
+    {% if mock_on %}
+    <div class="card" style="border-color: var(--warn)">
+      <h2 style="color: var(--warn-ink)">{{ ui.icon('shield') }} 목업이 켜져 있습니다</h2>
+      <p class="small">
+        지금 수집을 돌리면 연동이 없는 항목에 <strong>지어낸 숫자</strong>가 들어갑니다.
+        샘플을 볼 때는 괜찮지만, <strong>실제 협력사 명단에는 반드시 끄세요.</strong>
+        실명에 가짜 부채비율·폐업 표시가 붙으면 그대로 오판으로 이어집니다.
+      </p>
+      <p class="small muted" style="margin-top:8px">서버 환경변수에 아래를 넣고 재시작하면 꺼집니다.</p>
+      <p><code>PARTNERS_MOCK=off</code></p>
+    </div>
+    {% else %}
+    <div class="card" style="border-color: var(--good)">
+      <h2 style="color: var(--good-ink)">{{ ui.icon('shield') }} 목업 꺼짐 — 실제 자료만</h2>
+      <p class="small muted">
+        연동이 없는 수집기는 값을 만들지 않고 건너뜁니다. 지표가 비어 보이는 것은
+        정상이며, 키를 넣는 만큼 채워집니다.
+      </p>
+      <div style="margin-top:8px">
+        {% for collector in collectors %}
+          <div class="kv tiny">
+            <span><span class="dot {{ 'green' if collector.mode == 'live' else ('amber' if collector.mode == 'mock' else 'none') }}"></span>{{ collector.label }}</span>
+            <span class="muted">{{ collector.mode_label }}{% if collector.env_keys and collector.mode != 'live' %} · {{ collector.env_keys|join(', ') }}{% endif %}</span>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <div>
+    {% if report %}
+      <div class="card">
+        <div class="card-head">
+          <h2>미리보기</h2>
+          <span class="small">
+            읽은 행 <strong class="num">{{ report.rows|length }}</strong> ·
+            등록 가능 <strong class="num">{{ report.valid|length }}</strong>
+            {% if report.errors %}· <span style="color:var(--critical-ink)">오류 <strong class="num">{{ report.errors|length }}</strong></span>{% endif %}
+          </span>
+        </div>
+        <div class="tiles" style="margin-bottom:12px">
+          <div class="tile green"><span class="n num">{{ report.inserts|length }}</span><span class="k">신규 등록</span></div>
+          <div class="tile"><span class="n num">{{ report.updates|length }}</span><span class="k">기존 갱신</span></div>
+          <div class="tile {{ 'red' if report.errors }}"><span class="n num">{{ report.errors|length }}</span><span class="k">오류(제외)</span></div>
+          <div class="tile"><span class="n num">{{ report.new_categories|length }}</span><span class="k">새 업종 분류</span></div>
+        </div>
+
+        {% if report.new_categories %}
+          <p class="small muted">새로 만들어질 업종 분류: {{ report.new_categories.values()|join(', ') }}</p>
+        {% endif %}
+
+        {% if report.valid %}
+        <form method="post" enctype="multipart/form-data" style="margin:12px 0">
+          <p class="small muted" style="margin-bottom:8px">
+            내용이 맞으면 같은 파일을 다시 선택하고 등록을 눌러 주세요.
+          </p>
+          <div class="filters">
+            <input type="file" name="file" accept=".csv,.xlsx,.xlsm" required>
+            <button type="submit" name="action" value="apply">{{ report.valid|length }}곳 등록</button>
+          </div>
+        </form>
+        {% endif %}
+
+        <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>행</th><th>협력사</th><th>사업자번호</th><th>업종</th><th>담당</th><th>상태</th></tr>
+          </thead>
+          <tbody>
+            {% for row in report.rows %}
+            <tr>
+              <td class="tiny muted num">{{ row.line }}</td>
+              <td class="small"><strong>{{ row.name or '—' }}</strong>
+                {% if row.relation == 'affiliate' %}<span class="tag ok">계열</span>{% endif %}
+                {% if row.group_name %}<span class="tag">{{ row.group_name }}</span>{% endif %}
+              </td>
+              <td class="tiny num">{{ format_biz_no(row.biz_no) if row.biz_no else '—' }}</td>
+              <td class="tiny">{{ row.category_label or '미분류' }}</td>
+              <td class="tiny muted">{{ row.manager or '—' }}</td>
+              <td class="tiny">
+                {% if row.error %}
+                  <span class="dot red"></span><span style="color:var(--critical-ink)">{{ row.error }}</span>
+                {% elif row.warning %}
+                  <span class="dot amber"></span><span class="muted">{{ row.warning }}</span>
+                {% else %}
+                  <span class="dot green"></span><span class="muted">등록 대상</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        </div>
+      </div>
+    {% else %}
+      <div class="card">
+        <h2>등록 순서</h2>
+        <div class="kv"><span class="small"><strong>1</strong> 명단 파일 올리기 → 미리보기</span><span class="tiny muted">지금 단계</span></div>
+        <div class="kv"><span class="small"><strong>2</strong> 오류 줄 확인하고 등록</span><span class="tiny muted">사업자번호 오타 검출</span></div>
+        <div class="kv"><span class="small"><strong>3</strong> 리스트에서 '지금 수집' 실행</span><span class="tiny muted">{{ history_start }} 이후 전 구간</span></div>
+        <div class="kv"><span class="small"><strong>4</strong> 키를 넣는 만큼 지표가 채워짐</span><span class="tiny muted">설정 화면에서 상태 확인</span></div>
+        <p class="small muted" style="margin-top:12px">
+          현재 등록된 협력사 <strong class="num">{{ partner_count }}</strong>곳.
+          명령줄로도 됩니다 — <code>python -m partners.importer 명단.xlsx --apply</code>
+        </p>
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

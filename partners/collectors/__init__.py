@@ -2,7 +2,10 @@
 
 from .. import models
 from ..scoring import score_metric, signal_of
-from .base import Collector, CollectorError, CollectResult, Event, ProfileFact, Reading
+from .base import (
+    Collector, CollectorError, CollectorSkipped, CollectResult, Event, ProfileFact,
+    Reading, mock_enabled,
+)
 from .credit import CreditCollector
 from .dart import DartCollector
 from .factory import FactoryCollector, fill_worker_gap
@@ -34,16 +37,21 @@ __all__ = [
     "COLLECTORS",
     "Collector",
     "CollectorError",
+    "CollectorSkipped",
     "CollectResult",
     "Event",
     "ProfileFact",
     "Reading",
     "collector_status",
+    "mock_enabled",
     "run_collection",
 ]
 
 # 지표 신호가 이 방향으로 바뀌면 티커에 올린다.
 _SIGNAL_RANK = {"green": 0, "amber": 1, "red": 2, "none": -1}
+
+
+MODE_LABELS = {"live": "실 연동", "mock": "목업", "off": "미설정(건너뜀)"}
 
 
 def collector_status() -> list[dict]:
@@ -52,6 +60,7 @@ def collector_status() -> list[dict]:
             "source": collector.source,
             "label": collector.label,
             "mode": collector.mode(),
+            "mode_label": MODE_LABELS.get(collector.mode(), collector.mode()),
             "env_keys": collector.env_keys,
             "metric_codes": collector.metric_codes,
         }
@@ -76,10 +85,15 @@ def run_collection(conn, periods: list[str], sources: list[str] | None = None) -
         run_id = models.start_run(conn, collector.source, collector.mode())
         records = 0
         failures: list[str] = []
+        skipped: str | None = None
 
         for partner in partners:
             try:
                 result = collector.collect(partner, periods, conn)
+            except CollectorSkipped as exc:
+                # 목업이 꺼져 있고 연동도 없다. 값을 지어내지 않고 비워 둔다.
+                skipped = str(exc)
+                break
             except CollectorError as exc:
                 failures.append(str(exc))
                 continue
@@ -156,10 +170,14 @@ def run_collection(conn, periods: list[str], sources: list[str] | None = None) -
                     )
             conn.commit()
 
-        status = "error" if failures and records == 0 else "ok"
-        message = None
-        if failures:
+        if skipped:
+            status, message = "skipped", skipped
+        elif failures and records == 0:
+            status = "error"
             message = f"{len(failures)}건 실패: " + "; ".join(failures[:3])
+        else:
+            status = "ok"
+            message = f"{len(failures)}건 실패: " + "; ".join(failures[:3]) if failures else None
         models.finish_run(conn, run_id, status, records, message)
         summaries.append(
             {

@@ -20,7 +20,10 @@ import os
 import random
 from pathlib import Path
 
-from .base import Collector, CollectResult, CollectorError, Event, Reading, clamp_date, get_json, to_float
+from .base import (
+    Collector, CollectResult, CollectorError, Event, Reading,
+    clamp_date, get_json, mock_enabled, to_float,
+)
 
 DEFAULT_CSV_PATH = Path("data/internal_trade.csv")
 
@@ -36,9 +39,9 @@ class InternalTradeCollector(Collector):
         return bool(os.environ.get("PARTNERS_ERP_URL")) or _csv_path().exists()
 
     def mode(self) -> str:
-        if os.environ.get("PARTNERS_ERP_URL"):
+        if self.available():
             return "live"
-        return "live" if _csv_path().exists() else "mock"
+        return "mock" if mock_enabled() else "off"
 
     def collect_live(self, partner, periods: list[str], conn=None) -> CollectResult:
         rows = (

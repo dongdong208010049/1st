@@ -259,6 +259,21 @@ def seed_changes(conn, recent_months: int = 4) -> None:
     conn.commit()
 
 
+def ensure_defaults(conn) -> None:
+    """지표·업종 분류·개요 항목의 기본 정의를 채운다(여러 번 불러도 안전).
+
+    샘플 협력사와는 분리돼 있다. 명단만 등록해 쓰는 경우에도 정의는 있어야
+    수집값을 저장할 수 있다(metric_values가 metric_defs를 참조한다).
+    """
+    models.init_db(conn)
+    if not models.list_metric_defs(conn, active_only=False):
+        seed_metric_defs(conn)
+    if not models.list_categories(conn, active_only=False):
+        seed_categories(conn)
+    if not models.list_profile_fields(conn, active_only=False):
+        seed_profile_fields(conn)
+
+
 def seed_all(conn, months: int | None = None, start: str = models.HISTORY_START) -> None:
     """지표 정의 + 샘플 협력사 + 이력(기본 2023-01~현재) 수집값을 한 번에 채운다."""
     models.init_db(conn)

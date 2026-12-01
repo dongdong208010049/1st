@@ -419,6 +419,7 @@
       <a href="{{ url_for('partners.index') }}" class="{{ 'on' if request.endpoint == 'partners.index' }}">리스트</a>
       <a href="{{ url_for('partners.map_view') }}" class="{{ 'on' if request.endpoint == 'partners.map_view' }}">지도</a>
       <a href="{{ url_for('partners.changes_view') }}" class="{{ 'on' if request.endpoint == 'partners.changes_view' }}">변동이력</a>
+      <a href="{{ url_for('partners.import_view') }}" class="{{ 'on' if request.endpoint == 'partners.import_view' }}">명단 등록</a>
       <a href="{{ url_for('partners.settings') }}" class="{{ 'on' if request.endpoint == 'partners.settings' }}">설정</a>
       <a href="{{ url_for('index') }}">HWP 변환기</a>
     </nav>

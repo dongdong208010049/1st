@@ -26,6 +26,12 @@
         <div class="stat" data-tip="폐업·휴업, 연금 사업장 탈퇴, 공장등록 취소, 완전자본잠식,&#10;임금체불 명단, 회생·파산·부도·경매, 인원 30% 급감 중 하나라도 해당">
           {{ ui.icon('shield') }}<span class="stat-k">즉시위험</span><span class="stat-n num">{{ summary.critical }}</span>
         </div>
+        {% if summary.unrated %}
+        <a class="stat" href="{{ url_for('partners.index', signal='none') }}"
+           data-tip="자료가 아직 모이지 않아 등급을 매기지 않은 협력사.&#10;수집을 실행하거나 연동 키를 넣으면 채워집니다.">
+          {{ ui.icon('doc') }}<span class="stat-k">자료 부족</span><span class="stat-n num">{{ summary.unrated }}</span>
+        </a>
+        {% endif %}
         <a class="stat" href="{{ url_for('partners.index', coverage='weak') }}"
            data-tip="DART 공시 재무가 없거나 자료 충족률이 낮아 등급 상한이 걸린 협력사.&#10;제출자료 징구·신용등급 등록 대상입니다.">
           {{ ui.icon('doc') }}<span class="stat-k">자료 취약</span><span class="stat-n num">{{ summary.weak }}</span>

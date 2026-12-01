@@ -12,7 +12,7 @@ from flask import (
 )
 
 from . import geo, models
-from .collectors import collector_status, run_collection
+from .collectors import collector_status, mock_enabled, run_collection
 from .scoring import PartnerScore, score_partner
 
 bp = Blueprint("partners", __name__, url_prefix="/partners")
@@ -52,8 +52,11 @@ def db_path() -> str:
 
 def get_conn() -> sqlite3.Connection:
     if "partners_db" not in g:
+        from .seed import ensure_defaults
+
         conn = models.connect(db_path())
-        models.init_db(conn)
+        # 샘플 없이 명단만 쓰는 경우에도 지표·분류 정의는 있어야 한다.
+        ensure_defaults(conn)
         g.partners_db = conn
     return g.partners_db
 
@@ -67,12 +70,13 @@ def _close_conn(_exception=None):
 
 def _trend_scores(conn, partner_id: int, defs, events, periods: list[str]) -> list[float]:
     """최근 N개월 종합점수(스파크라인 원본)."""
+    collectible = collectible_codes()
     scores = []
     for period in periods:
         values = models.values_as_of(conn, partner_id, period)
         if not values:
             continue
-        result = score_partner(defs, values, events)
+        result = score_partner(defs, values, events, collectible=collectible)
         if result.score is not None:
             scores.append(round(result.score, 1))
     return scores
@@ -90,8 +94,22 @@ def sparkline(values: list[float], width: int = 72, height: int = 22) -> str:
     return " ".join(points)
 
 
+def collectible_codes() -> set[str]:
+    """지금 연동으로 채울 수 있는 지표 코드.
+
+    꺼져 있는 수집기의 지표는 충족률 분모에서 뺀다. 넣을 수 없는 자료 때문에
+    '자료 부족'으로 보이면 실제로 무엇이 비었는지가 가려진다.
+    """
+    codes: set[str] = set()
+    for collector in collector_status():
+        if collector["mode"] != "off":
+            codes.update(collector["metric_codes"])
+    return codes
+
+
 def build_rows(conn, period: str) -> list[dict]:
     defs = models.list_metric_defs(conn)
+    collectible = collectible_codes()
     trend_periods = models.recent_periods(period, TREND_MONTHS)
     shape_by_category = {
         row["code"]: MARKER_SHAPES[index % len(MARKER_SHAPES)]
@@ -101,7 +119,7 @@ def build_rows(conn, period: str) -> list[dict]:
     for partner in models.list_partners(conn):
         events = models.list_risk_events(conn, partner["id"])
         values = models.values_as_of(conn, partner["id"], period)
-        result = score_partner(defs, values, events)
+        result = score_partner(defs, values, events, collectible=collectible)
         trend = _trend_scores(conn, partner["id"], defs, events, trend_periods)
         profile = models.profile_snapshot(conn, partner["id"])
         rows.append(
@@ -276,6 +294,7 @@ def index():
         "critical": sum(1 for row in all_rows if row["score"].critical_reasons),
         "weak": sum(1 for row in all_rows if _is_weak(row)),
         "affiliate": sum(1 for row in all_rows if row["partner"]["relation"] == "affiliate"),
+        "unrated": sum(1 for row in all_rows if row["score"].unrated),
         "stale": sum(1 for row in all_rows if row["score"].stale),
     }
     managers = sorted({row["partner"]["manager"] for row in all_rows if row["partner"]["manager"]})
@@ -315,6 +334,7 @@ def index():
         category_options=categories_meta,
         category_summary=category_summary,
         collectors=collector_status(),
+        mock_on=mock_enabled(),
         runs=models.list_runs(conn, limit=5),
     ))
     # 새 변경을 '한 번' 강조한 뒤 본 것으로 표시한다.
@@ -456,7 +476,7 @@ def detail(partner_id: int):
     defs = models.list_metric_defs(conn)
     events = models.list_risk_events(conn, partner_id)
     values = models.values_as_of(conn, partner_id, period)
-    result = score_partner(defs, values, events)
+    result = score_partner(defs, values, events, collectible=collectible_codes())
 
     trend_periods = models.recent_periods(period, 12)
     trend = _trend_scores(conn, partner_id, defs, events, trend_periods)
@@ -528,7 +548,7 @@ def _detail_row(conn, partner, period: str, defs) -> dict:
     profile = models.profile_snapshot(conn, partner["id"])
     return {
         "partner": partner,
-        "score": score_partner(defs, values, events),
+        "score": score_partner(defs, values, events, collectible=collectible_codes()),
         "profile": profile,
         "address": profile["address"]["value"] if "address" in profile else None,
         "shape": "circle",
@@ -619,6 +639,58 @@ def _normalize(values: list[float]) -> list[float]:
     if high == low:
         return [50.0 for _ in values]
     return [(value - low) / (high - low) * 100 for value in values]
+
+
+MAX_IMPORT_BYTES = 5 * 1024 * 1024
+
+
+@bp.route("/import", methods=["GET", "POST"])
+def import_view():
+    """협력사 명단(엑셀·CSV) 일괄 등록. 미리보기로 확인한 뒤 적용한다."""
+    from . import importer
+
+    conn = get_conn()
+    report = None
+    error = None
+    applied = False
+
+    if request.method == "POST":
+        uploaded = request.files.get("file")
+        if uploaded is None or not uploaded.filename:
+            error = "파일을 선택해 주세요."
+        else:
+            data = uploaded.read(MAX_IMPORT_BYTES + 1)
+            if len(data) > MAX_IMPORT_BYTES:
+                error = "파일이 너무 큽니다(5MB 이하)."
+            else:
+                try:
+                    report = importer.import_file(
+                        conn, data, uploaded.filename,
+                        commit=request.form.get("action") == "apply",
+                    )
+                    applied = request.form.get("action") == "apply"
+                    if applied:
+                        flash(
+                            f"협력사 {report.applied}곳을 등록했습니다"
+                            f"(신규 {len(report.inserts)}, 갱신 {len(report.updates)})."
+                            " 이제 '지금 수집'을 눌러 자료를 채우세요."
+                        )
+                        return redirect(url_for("partners.index"))
+                except ValueError as exc:
+                    error = str(exc)
+
+    return render_template(
+        "partners/import.html",
+        report=report,
+        error=error,
+        applied=applied,
+        mock_on=mock_enabled(),
+        collectors=collector_status(),
+        format_biz_no=importer.format_biz_no,
+        category_labels=models.category_labels(conn),
+        partner_count=len(models.list_partners(conn)),
+        history_start=models.HISTORY_START,
+    )
 
 
 @bp.route("/changes")
@@ -787,6 +859,7 @@ def settings():
         defs=defs,
         total_weight=total_weight,
         collectors=collector_status(),
+        mock_on=mock_enabled(),
         runs=models.list_runs(conn, limit=10),
         categories=CATEGORY_ORDER,
         partner_categories=models.list_categories(conn, active_only=False),
@@ -851,6 +924,7 @@ def api_partners():
                 "score": round(result.score, 1) if result.score is not None else None,
                 "critical_reasons": result.critical_reasons,
                 "coverage": round(result.coverage, 3),
+                "unrated": result.unrated,
                 "grade_cap": result.grade_cap,
                 "sources": result.sources,
                 "metrics": {

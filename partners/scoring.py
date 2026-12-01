@@ -30,6 +30,11 @@ EVENT_WINDOW_DAYS = 365
 # 소규모(비외감) 협력사는 재무 공시가 없어서 '남은 지표만 좋으면 A'가 되기 쉽다.
 # 자료가 없는 것은 안전하다는 뜻이 아니므로, 모르는 만큼 등급을 눌러 둔다.
 COVERAGE_CAPS = ((0.35, "C"), (0.55, "B"))
+
+# 이보다 자료가 적으면 등급을 매기지 않는다.
+# 지표 한두 개만 들어온 상태에서 나온 점수는 그 회사의 상태가 아니라 수집 진행률이다.
+# 등급 대신 '자료 부족'으로 두고, 폐업·부도 같은 확인된 사실만 그대로 띄운다.
+MIN_GRADE_COVERAGE = 0.2
 GRADE_CEILING = {"C": SIGNAL_WARN - 0.1, "B": 84.9}
 
 # 즉시위험 규칙: (지표코드, 비교, 기준값, 사유)
@@ -101,6 +106,7 @@ class PartnerScore:
     penalties: list[str] = field(default_factory=list)
     coverage: float = 0.0
     grade_cap: str | None = None
+    unrated: bool = False
     last_collected_at: str | None = None
     stale: bool = False
 
@@ -219,10 +225,20 @@ def _days_since(timestamp: str | None, today: date) -> int | None:
     return (today - stamp.date()).days
 
 
-def score_partner(metric_defs, values: dict, events=(), today: date | None = None) -> PartnerScore:
+def score_partner(
+    metric_defs,
+    values: dict,
+    events=(),
+    today: date | None = None,
+    collectible: set[str] | None = None,
+) -> PartnerScore:
     """지표 정의 + 측정값 + 리스크 이벤트로 종합점수를 낸다.
 
     values는 {지표코드: sqlite3.Row(또는 dict)} 형태이며 models.values_as_of()의 결과를 그대로 받는다.
+
+    collectible은 '지금 연동으로 채울 수 있는 지표' 집합이다. 충족률의 분모를 여기에
+    맞춘다. DART 키가 없어 재무가 애초에 들어올 수 없는 상태라면, 그것 때문에 충족률이
+    낮다고 등급을 보류하는 것은 맞지 않다. 비워 두면 모든 지표를 분모로 본다.
     """
     today = today or date.today()
     metrics: list[MetricScore] = []
@@ -260,7 +276,9 @@ def score_partner(metric_defs, values: dict, events=(), today: date | None = Non
         if collected_at:
             collected_stamps.append(collected_at)
         if weight > 0:
-            scorable_weight += weight
+            # 분모: 지금 채울 수 있는 지표만(이미 값이 있으면 당연히 포함).
+            if collectible is None or defn["code"] in collectible or row is not None:
+                scorable_weight += weight
             if score is not None:
                 weighted_sum += score * weight
                 weight_total += weight
@@ -287,6 +305,11 @@ def score_partner(metric_defs, values: dict, events=(), today: date | None = Non
             base -= deduction
             penalties.append(f"최근 1년 리스크 이벤트 {len(recent_events)}건 −{deduction:g}")
         base = max(0.0, min(100.0, base))
+
+    # 자료가 거의 없으면 등급을 매기지 않는다(수집 전 상태를 위험으로 읽지 않게).
+    unrated = weight_total > 0 and coverage < MIN_GRADE_COVERAGE
+    if weight_total == 0:
+        unrated = True
 
     # 자료가 적게 모인 협력사는 등급 상한을 적용한다.
     grade_cap = None
@@ -316,6 +339,7 @@ def score_partner(metric_defs, values: dict, events=(), today: date | None = Non
         critical_reasons.append(f"{event['kind']}: {event['title']}")
 
     if critical_reasons:
+        # 확인된 사실(폐업·부도 등)은 자료가 적어도 그대로 경고한다.
         return PartnerScore(
             score=base,
             grade="E",
@@ -325,6 +349,22 @@ def score_partner(metric_defs, values: dict, events=(), today: date | None = Non
             penalties=penalties,
             coverage=coverage,
             grade_cap=grade_cap,
+            last_collected_at=last_collected_at,
+            stale=overall_stale,
+        )
+
+    if unrated:
+        penalties.append(
+            f"자료 충족률 {coverage * 100:.0f}% — 등급을 매기기에 부족합니다"
+        )
+        return PartnerScore(
+            score=base,
+            grade="-",
+            signal="none",
+            metrics=metrics,
+            penalties=penalties,
+            coverage=coverage,
+            unrated=True,
             last_collected_at=last_collected_at,
             stale=overall_stale,
         )
