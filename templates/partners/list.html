@@ -129,7 +129,7 @@
         <input type="hidden" name="next" value="{{ url_for('partners.index') }}">
         {% for collector in collectors %}
           <label class="tiny" style="display:flex; align-items:center; gap:5px"
-                 data-tip="{{ collector.label }}&#10;채우는 지표: {{ collector.metric_codes|join(', ') }}&#10;{{ '실 API 연동 중' if collector.mode == 'live' else '키 없음 → 목업' }}">
+                 data-tip="{{ collector.label }} · {{ collector.provision_label }}&#10;{{ collector.note }}&#10;채우는 지표: {{ collector.metric_codes|join(', ') }}">
             <input type="checkbox" name="sources" value="{{ collector.source }}" checked>
             <span class="dot {{ 'green' if collector.mode == 'live' else 'none' }}"></span>{{ collector.label }}
           </label>

@@ -23,6 +23,8 @@ class IprCollector(Collector):
     label = "특허·실용신안"
     env_keys = ("KIPRIS_KEY",)
     metric_codes = ("patent_count",)
+    provision = "unverified"
+    note = "KIPRIS Plus 별도 신청이 필요하다. 참고용 지표라 없어도 채점에 영향이 없다."
 
     def collect_live(self, partner, periods: list[str], conn=None) -> CollectResult:
         payload = get_json(

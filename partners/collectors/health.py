@@ -21,6 +21,8 @@ class HealthInsuranceCollector(Collector):
     label = "건강보험 사업장"
     env_keys = ("DATA_GO_KR_KEY",)
     metric_codes = ("health_insured", "insured_gap", "health_arrears")
+    provision = "unverified"
+    note = "포털에서 오픈API를 찾지 못했다는 보고가 있다. 국민연금 자료와 내용이 겹치므로 없어도 무방하다."
 
     def collect_live(self, partner, periods: list[str], conn=None) -> CollectResult:
         payload = get_json(

@@ -40,6 +40,8 @@ class DartCollector(Collector):
         "revenue", "revenue_yoy", "op_margin",
         "debt_ratio", "current_ratio", "equity_impairment",
     )
+    provision = "open_api"
+    note = "opendart.fss.or.kr 인증키. 외부감사 대상 법인만 공시된다."
 
     def collect_live(self, partner, periods: list[str], conn=None) -> CollectResult:
         import os

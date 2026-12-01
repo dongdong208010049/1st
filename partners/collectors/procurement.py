@@ -27,6 +27,8 @@ class ProcurementCollector(Collector):
     label = "조달청 낙찰실적"
     env_keys = ("DATA_GO_KR_KEY",)
     metric_codes = ("public_award", "public_award_change")
+    provision = "unverified"
+    note = "포털에서 오픈API를 찾지 못했다는 보고가 있다. 나라장터에서 받은 낙찰 내역을 CSV로 적재할 수 있다."
 
     def collect_live(self, partner, periods: list[str], conn=None) -> CollectResult:
         start = periods[0].replace("-", "") + "01"

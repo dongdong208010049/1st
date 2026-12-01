@@ -26,6 +26,8 @@ class SubmissionCollector(Collector):
     source = "submission"
     label = "협력사 제출자료(징구)"
     metric_codes = ("doc_freshness",)
+    provision = "internal"
+    note = "협력사에서 받은 증명 자료의 제출 기록."
 
     def available(self) -> bool:
         # 외부 키가 필요 없는 내부 자료다. 항상 live로 본다.

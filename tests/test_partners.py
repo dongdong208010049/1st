@@ -583,7 +583,28 @@ def test_thin_collector_coverage_holds_grade(conn):
     assert only_submission.coverage == pytest.approx(1.0)   # 분모가 그것뿐이라 100%
     assert only_submission.unrated                          # 그래도 등급은 보류
     assert only_submission.signal == "none"
-    assert any("자료원" in penalty for penalty in only_submission.penalties)
+    assert only_submission.scored_categories == ("경영환경",)
+    assert any("영역" in penalty for penalty in only_submission.penalties)
+
+
+def test_two_areas_are_enough_to_grade(conn):
+    """공공 API가 몇 개 없어도, 서로 다른 영역 둘이면 종합등급을 낸다.
+
+    현실적으로 확보되는 조합(국민연금 인원 + 내부 구매·납기)으로 확인한다.
+    """
+    defs = models.list_metric_defs(conn)
+    values = _values(
+        headcount_change_3m=2, turnover_3m=4, avg_pay_change_6m=1, pension_arrears=0,
+        otd_rate=98, reject_rate=0.4, prepay_requests=0, dependency_ratio=25,
+    )
+    collectible = {
+        "headcount_change_3m", "turnover_3m", "avg_pay_change_6m", "pension_arrears",
+        "otd_rate", "reject_rate", "prepay_requests", "dependency_ratio",
+    }
+    result = score_partner(defs, values, collectible=collectible)
+    assert not result.unrated
+    assert set(result.scored_categories) == {"인원", "거래"}
+    assert result.grade in ("A", "B", "C")
 
 
 def test_empty_partner_is_not_graded_as_risk(conn):

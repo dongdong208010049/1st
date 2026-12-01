@@ -36,10 +36,10 @@ COVERAGE_CAPS = ((0.35, "C"), (0.55, "B"))
 # 등급 대신 '자료 부족'으로 두고, 폐업·부도 같은 확인된 사실만 그대로 띄운다.
 MIN_GRADE_COVERAGE = 0.2
 
-# 연동이 거의 없어 '채울 수 있는 지표'가 전체의 이만큼도 안 되면 등급을 매기지 않는다.
-# 지표 하나만 켜져 있으면 그 하나로 충족률 100%가 되어 등급이 나와 버린다.
-# (제출자료 미징구 하나로 전 협력사가 '경고'가 되던 경우)
-MIN_SCORABLE_RATIO = 0.25
+# 종합등급을 매기려면 서로 다른 영역이 최소 이만큼은 채워져야 한다.
+# 한 영역(예: 인원)만 보고 매긴 등급은 종합이 아니라 그 영역의 등급이다.
+# 제출자료 하나로 충족률 100%가 되어 전 협력사가 '경고'로 뜨던 일도 이 규칙이 막는다.
+MIN_SCORED_CATEGORIES = 2
 GRADE_CEILING = {"C": SIGNAL_WARN - 0.1, "B": 84.9}
 
 # 즉시위험 규칙: (지표코드, 비교, 기준값, 사유)
@@ -112,6 +112,7 @@ class PartnerScore:
     coverage: float = 0.0
     grade_cap: str | None = None
     unrated: bool = False
+    scored_categories: tuple[str, ...] = ()
     last_collected_at: str | None = None
     stale: bool = False
 
@@ -291,9 +292,10 @@ def score_partner(
     base = weighted_sum / weight_total if weight_total else None
     coverage = weight_total / scorable_weight if scorable_weight else 0.0
 
-    # 감시 기반 자체가 얼마나 깔려 있는지(연동 상태). 충족률과는 다른 축이다.
-    total_weight = sum(float(defn["weight"] or 0) for defn in metric_defs)
-    scorable_ratio = scorable_weight / total_weight if total_weight else 0.0
+    # 점수가 실제로 매겨진 영역 수. 충족률과는 다른 축이다.
+    scored_categories = {
+        metric.category for metric in metrics if metric.score is not None and metric.weight > 0
+    }
 
     penalties: list[str] = []
     last_collected_at = max(collected_stamps) if collected_stamps else None
@@ -319,7 +321,7 @@ def score_partner(
     unrated = (
         weight_total == 0
         or coverage < MIN_GRADE_COVERAGE
-        or scorable_ratio < MIN_SCORABLE_RATIO
+        or len(scored_categories) < MIN_SCORED_CATEGORIES
     )
 
     # 자료가 적게 모인 협력사는 등급 상한을 적용한다.
@@ -365,10 +367,11 @@ def score_partner(
         )
 
     if unrated:
-        if scorable_ratio < MIN_SCORABLE_RATIO:
+        if len(scored_categories) < MIN_SCORED_CATEGORIES:
+            covered = ", ".join(sorted(scored_categories)) or "없음"
             penalties.append(
-                f"연동된 자료원이 전체 지표의 {scorable_ratio * 100:.0f}%뿐입니다"
-                " — 등급을 매기지 않습니다"
+                f"점수가 매겨진 영역이 {len(scored_categories)}개({covered})뿐입니다"
+                " — 종합등급을 매기지 않습니다"
             )
         else:
             penalties.append(
@@ -382,6 +385,7 @@ def score_partner(
             penalties=penalties,
             coverage=coverage,
             unrated=True,
+            scored_categories=tuple(sorted(scored_categories)),
             last_collected_at=last_collected_at,
             stale=overall_stale,
         )
@@ -394,6 +398,7 @@ def score_partner(
         penalties=penalties,
         coverage=coverage,
         grade_cap=grade_cap,
+        scored_categories=tuple(sorted(scored_categories)),
         last_collected_at=last_collected_at,
         stale=overall_stale,
     )

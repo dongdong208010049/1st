@@ -26,6 +26,8 @@ class NtsCollector(Collector):
     label = "국세청 사업자상태"
     env_keys = ("DATA_GO_KR_KEY",)
     metric_codes = ("biz_status",)
+    provision = "open_api"
+    note = "공공데이터포털 '사업자등록정보 진위확인 및 상태조회'."
 
     def collect_live(self, partner, periods: list[str], conn=None) -> CollectResult:
         payload = post_json(

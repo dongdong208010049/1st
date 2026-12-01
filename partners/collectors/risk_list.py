@@ -67,6 +67,8 @@ class RiskListCollector(Collector):
     source = "risk_list"
     label = "리스크 명단(체불·산재·제재)"
     metric_codes = ("wage_arrears_count", "accident_count", "sanction_count", "legal_count")
+    provision = "file"
+    note = "체불·산재·제재·회생·부도 명단을 CSV로 적재한다."
 
     def available(self) -> bool:
         return _csv_path().exists()

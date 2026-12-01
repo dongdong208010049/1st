@@ -34,6 +34,8 @@ class InternalTradeCollector(Collector):
     metric_codes = (
         "otd_rate", "reject_rate", "prepay_requests", "dependency_ratio", "order_change_3m",
     )
+    provision = "internal"
+    note = "ERP 연동 또는 CSV. 공공자료가 없어도 이 경로만으로 '거래' 영역이 채워진다."
 
     def available(self) -> bool:
         return bool(os.environ.get("PARTNERS_ERP_URL")) or _csv_path().exists()

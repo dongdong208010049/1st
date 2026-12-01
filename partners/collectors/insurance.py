@@ -41,6 +41,8 @@ class InsuranceCollector(Collector):
         "headcount", "headcount_change_3m", "pension_arrears",
         "avg_pay", "avg_pay_change_6m", "turnover_3m", "pension_status",
     )
+    provision = "open_api"
+    note = "공공데이터포털 '국민연금 가입 사업장 내역'."
 
     def collect_live(self, partner, periods: list[str], conn=None) -> CollectResult:
         service_key = os.environ["DATA_GO_KR_KEY"]

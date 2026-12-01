@@ -36,6 +36,8 @@ class CreditCollector(Collector):
     source = "credit"
     label = "신용평가 등급"
     metric_codes = ("credit_score",)
+    provision = "file"
+    note = "평가사 구독 API 또는 협력사 제출 평가서를 CSV로 적재한다."
 
     def available(self) -> bool:
         return bool(os.environ.get("CREDIT_API_URL") and os.environ.get("CREDIT_API_KEY")) or _csv_path().exists()

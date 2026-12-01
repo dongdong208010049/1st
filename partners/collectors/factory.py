@@ -34,6 +34,8 @@ class FactoryCollector(Collector):
     label = "공장등록현황"
     env_keys = ("DATA_GO_KR_KEY",)
     metric_codes = ("plant_area", "plant_workers", "factory_status", "worker_gap")
+    provision = "unverified"
+    note = "포털에서 오픈API를 찾지 못했다는 보고가 있다. 팩토리온에서 받은 공장등록 자료를 CSV로 적재하거나, 공장등록증명을 징구해 직접 입력한다."
 
     def collect_live(self, partner, periods: list[str], conn=None) -> CollectResult:
         payload = get_json(

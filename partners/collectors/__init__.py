@@ -4,7 +4,7 @@ from .. import models
 from ..scoring import score_metric, signal_of
 from .base import (
     Collector, CollectorError, CollectorSkipped, CollectResult, Event, ProfileFact,
-    Reading, mock_enabled,
+    PROVISION_LABELS, Reading, mock_enabled,
 )
 from .credit import CreditCollector
 from .dart import DartCollector
@@ -63,6 +63,9 @@ def collector_status() -> list[dict]:
             "mode_label": MODE_LABELS.get(collector.mode(), collector.mode()),
             "env_keys": collector.env_keys,
             "metric_codes": collector.metric_codes,
+            "provision": collector.provision,
+            "provision_label": PROVISION_LABELS.get(collector.provision, collector.provision),
+            "note": collector.note,
         }
         for collector in COLLECTORS
     ]

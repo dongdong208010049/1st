@@ -54,6 +54,8 @@ def check_settings() -> list[dict]:
                 "missing_keys": missing,
                 "host": HOSTS.get(collector.source),
                 "metric_codes": collector.metric_codes,
+                "provision": collector.provision,
+                "note": collector.note,
             }
         )
     return rows
@@ -116,13 +118,23 @@ def main(argv: list[str]) -> int:
 
     missing_keys: set[str] = set()
     print("\n[설정]")
+    unverified = []
     for row in check_settings():
         mark = {"live": "O", "mock": "△", "off": "X"}.get(row["mode"], "?")
         note = ""
-        if row["missing_keys"]:
+        if row["missing_keys"] and row["provision"] == "open_api":
             missing_keys.update(row["missing_keys"])
             note = " ← " + ", ".join(row["missing_keys"]) + " 없음"
+        if row["provision"] == "unverified":
+            note = " ← 공공 오픈API 제공 여부 미확인"
+            unverified.append(row)
         print(f"  {mark} {row['label']:22s} {row['mode_label']}{note}")
+
+    if unverified:
+        print("\n[오픈API 제공 여부가 확인되지 않은 소스]")
+        print("  키를 찾아 헤매지 마세요. 아래는 CSV 적재나 징구로 대신할 수 있습니다.")
+        for row in unverified:
+            print(f"  · {row['label']}: {row['note']}")
 
     if missing_keys:
         print("\n[필요한 키]")

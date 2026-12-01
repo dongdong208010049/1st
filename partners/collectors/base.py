@@ -70,11 +70,26 @@ class CollectResult:
     profiles: list[ProfileFact] = field(default_factory=list)
 
 
+# 자료를 어떻게 구하는지. 화면과 점검 도구에 그대로 표시한다.
+#   open_api  : 공공 오픈API가 확인된 경로
+#   unverified: 오픈API가 있는지 확인되지 않은 경로(포털에서 못 찾았다는 보고가 있음)
+#   file      : CSV·엑셀 적재
+#   internal  : 사내 자료(ERP·징구)
+PROVISION_LABELS = {
+    "open_api": "공공 오픈API",
+    "unverified": "제공 여부 미확인",
+    "file": "CSV 적재",
+    "internal": "사내 자료",
+}
+
+
 class Collector:
     source = ""
     label = ""
     env_keys: tuple[str, ...] = ()
     metric_codes: tuple[str, ...] = ()
+    provision = "open_api"
+    note = ""
 
     def available(self) -> bool:
         """실 API 호출에 필요한 키가 모두 있는지."""
